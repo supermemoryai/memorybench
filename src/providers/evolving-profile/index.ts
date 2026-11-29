@@ -13,13 +13,14 @@ import { EVOLVING_PROFILE_PROMPTS, type EvolvingProfileSearchResult } from "./pr
 const DEFAULT_EP_API_URL = "http://127.0.0.1:12088"
 const BANK_PREFIX = "mb-ep"
 const INGEST_BATCH_SIZE = 3
-const MAX_READBACK_DOCS = 8
+const MAX_READBACK_DOCS = 10
 
 interface EPRecallItem {
   id?: string
   text?: string
   document_id?: string
   source_document_id?: string
+  chunk_id?: string
   score?: number
   timestamp?: string
   metadata?: Record<string, unknown>
@@ -27,6 +28,7 @@ interface EPRecallItem {
 
 interface EPRecallResponse {
   results?: EPRecallItem[]
+  chunks?: Record<string, { document_id?: string; text?: string }>
 }
 
 interface EPDocumentResponse {
@@ -177,10 +179,22 @@ export class EvolvingProfileProvider implements Provider {
     const { bankId, base } = this.bankUrl(options.containerTag)
     const limit = options.limit ?? 10
 
+    const stop = new Set([
+      "what", "when", "where", "who", "why", "how", "did", "does", "do",
+      "is", "are", "was", "were", "the", "a", "an", "to", "of", "in",
+      "on", "for", "with", "about", "and", "or", "has", "have", "had",
+      "from", "that", "this", "her", "his", "their", "she", "he", "they",
+    ])
+    const kws = (query.match(/[A-Za-z0-9+'-]+/g) || []).filter(
+      (w) => !stop.has(w.toLowerCase()) && w.length > 1
+    )
+    const kwQuery = kws.length > 0 ? kws.slice(0, 10).join(" ") : query
     const facets = [
       query,
-      `timeline, preferences, updates, and supporting facts related to: ${query.slice(0, 180)}`,
+      kwQuery,
+      `dates, events, places, preferences, updates, and timeline for: ${kwQuery.slice(0, 180)}`,
     ]
+    const weights = [1.8, 1.4, 1.0]
 
     const seenIds = new Set<string>()
     const recalled: EPRecallItem[] = []
@@ -191,8 +205,10 @@ export class EvolvingProfileProvider implements Provider {
         query: facets[fIdx],
         budget: this.budget,
         max_tokens: this.maxTokens,
+        include: { chunks: { max_tokens: 4000 } },
       })
-      const weight = fIdx === 0 ? 1.5 : 1.0
+      const weight = weights[fIdx]
+      const chunks = resp.chunks || {}
       const items = resp.results || []
       for (let rank = 0; rank < items.length; rank++) {
         const item = items[rank]
@@ -201,9 +217,17 @@ export class EvolvingProfileProvider implements Provider {
           seenIds.add(rid)
           recalled.push(item)
         }
-        const did = item.document_id || item.source_document_id
+        let did = item.document_id || item.source_document_id
+        if (!did && item.chunk_id && chunks[item.chunk_id]?.document_id) {
+          did = chunks[item.chunk_id].document_id
+        }
         if (did) {
           docScores.set(did, (docScores.get(did) || 0) + weight / (rank + 1))
+        }
+      }
+      for (const cobj of Object.values(chunks)) {
+        if (cobj?.document_id) {
+          docScores.set(cobj.document_id, (docScores.get(cobj.document_id) || 0) + 0.35 * weight)
         }
       }
     }
