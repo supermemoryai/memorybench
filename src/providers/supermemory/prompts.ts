@@ -80,28 +80,11 @@ function buildSupermemoryContext(context: unknown[]): string {
   return memoriesSection + chunksSection
 }
 
-export function buildSupermemoryAnswerPrompt(
+export function buildSupermemoryAnswerPromptFromText(
   question: string,
-  context: unknown[],
+  retrievedContext: string,
   questionDate?: string
 ): string {
-  const results = context as SupermemoryResult[]
-  const retrievedContext = buildSupermemoryContext(context)
-
-  // console.log(`\n=== DEBUG: Processing ${results.length} search results ===`)
-  // for (let i = 0; i < Math.min(results.length, 3); i++) {
-  //     const r = results[i]
-  //     console.log(`Result ${i + 1}:`)
-  //     console.log(`  - memory: ${r.memory?.substring(0, 80)}...`)
-  //     console.log(`  - chunk (singular): ${r.chunk ? r.chunk.substring(0, 80) + "..." : "EMPTY"}`)
-  //     console.log(`  - chunks (array): ${r.chunks?.length || 0} items`)
-  //     if (r.chunks && r.chunks.length > 0) {
-  //         console.log(`    First chunk: ${r.chunks[0].content?.substring(0, 80)}...`)
-  //     }
-  // }
-  // console.log(`\n=== Total chunks extracted: ${retrievedContext.includes("DEDUPLICATED CHUNKS") ? "YES" : "NO CHUNKS"} ===`)
-  // console.log("Retrieved context preview:", retrievedContext)
-
   return `You are a question-answering system. Based on the retrieved context below, answer the question.
 
 Question: ${question}
@@ -153,6 +136,15 @@ Reasoning:
 
 Answer:
 [Your final answer here]`
+}
+
+export function buildSupermemoryAnswerPrompt(
+  question: string,
+  context: unknown[],
+  questionDate?: string
+): string {
+  const retrievedContext = buildSupermemoryContext(context)
+  return buildSupermemoryAnswerPromptFromText(question, retrievedContext, questionDate)
 }
 
 interface V5Related {
