@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "fs"
 import { join } from "path"
 import { CheckpointManager } from "../../orchestrator/checkpoint"
-import { orchestrator } from "../../orchestrator"
+import { BenchmarkLoadError, orchestrator } from "../../orchestrator"
 import { wsManager } from "../index"
 import { activeRuns, startRun, endRun, requestStop, isRunActive, getRunState } from "../runState"
 import { createBenchmark } from "../../benchmarks"
@@ -410,9 +410,9 @@ async function runBenchmark(options: {
     const wasStoppedByUser = message.includes("stopped by user")
 
     // Update checkpoint status to persist the failure/stopped state
-    const checkpoint = checkpointManager.load(options.runId)
-    if (checkpoint) {
-      checkpointManager.updateStatus(checkpoint, "failed")
+    if (!(error instanceof BenchmarkLoadError)) {
+      const checkpoint = checkpointManager.load(options.runId)
+      if (checkpoint) checkpointManager.updateStatus(checkpoint, "failed")
     }
 
     wsManager.broadcast({

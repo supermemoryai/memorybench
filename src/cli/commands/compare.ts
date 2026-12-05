@@ -145,5 +145,6 @@ export async function compareCommand(args: string[]): Promise<void> {
     }
   } catch (error) {
     logger.error(`${error}`)
+    process.exitCode = 1
   }
 }

@@ -17,6 +17,9 @@ import { runAnswerPhase } from "./phases/answer"
 import { runEvaluatePhase } from "./phases/evaluate"
 import { generateReport, saveReport, printReport } from "./phases/report"
 
+// Dataset errors happen before any previous run is resumed or replaced.
+export class BenchmarkLoadError extends Error {}
+
 export interface OrchestratorOptions {
   provider: ProviderName
   benchmark: BenchmarkName
@@ -114,18 +117,27 @@ export class Orchestrator {
       logger.info(`No sampling or limit provided`)
     }
 
-    if (force && this.checkpointManager.exists(runId)) {
+    const benchmark = createBenchmark(benchmarkName)
+    const loadDataset = async () => {
+      try {
+        await benchmark.load()
+      } catch (cause) {
+        throw new BenchmarkLoadError(`Failed to load ${benchmarkName}: ${cause}`, { cause })
+      }
+    }
+    const replacing = force && this.checkpointManager.exists(runId)
+    if (replacing) {
+      await loadDataset()
       this.checkpointManager.delete(runId)
       logger.info("Cleared existing checkpoint (--force)")
     }
 
-    let checkpoint!: RunCheckpoint
+    let checkpoint: RunCheckpoint
     let effectiveLimit: number | undefined
     let targetQuestionIds: string[] | undefined
-    let isNewRun = false
+    const isNewRun = !this.checkpointManager.exists(runId)
 
-    if (!this.checkpointManager.exists(runId)) {
-      isNewRun = true
+    if (isNewRun) {
       checkpoint = this.checkpointManager.create(
         runId,
         providerName,
@@ -135,21 +147,37 @@ export class Orchestrator {
         {
           limit,
           sampling,
+          targetQuestionIds: questionIds,
           concurrency,
           status: "initializing",
           providerConfig: options.providerConfig,
         }
       )
       logger.info("Created checkpoint (initializing)")
+    } else {
+      const saved = this.checkpointManager.load(runId)
+      if (!saved) throw new Error(`Cannot load existing checkpoint for run ${runId}`)
+      checkpoint = saved
     }
 
-    const benchmark = createBenchmark(benchmarkName)
-    await benchmark.load()
+    const needsSetup =
+      isNewRun ||
+      ((checkpoint.status === "initializing" || checkpoint.status === "failed") &&
+        Object.keys(checkpoint.questions).length === 0)
+    if (!replacing) {
+      try {
+        await loadDataset()
+      } catch (error) {
+        if (needsSetup) {
+          this.checkpointManager.updateStatus(checkpoint, "failed")
+          await this.checkpointManager.flush(runId)
+        }
+        throw error
+      }
+    }
     const allQuestions = benchmark.getQuestions()
 
-    if (this.checkpointManager.exists(runId) && !isNewRun) {
-      checkpoint = this.checkpointManager.load(runId)!
-
+    if (!needsSetup) {
       effectiveLimit = checkpoint.limit
       targetQuestionIds = checkpoint.targetQuestionIds
 
@@ -214,10 +242,9 @@ export class Orchestrator {
 
       this.checkpointManager.updateStatus(checkpoint, "running")
     } else {
-      logger.info(
-        `New run path: isNewRun=${isNewRun}, sampling=${JSON.stringify(sampling)}, limit=${limit}`
-      )
-      effectiveLimit = limit
+      effectiveLimit = checkpoint.limit
+      const questionIds = checkpoint.targetQuestionIds
+      const sampling = checkpoint.sampling
 
       if (questionIds && questionIds.length > 0) {
         logger.info(`Using explicit questionIds: ${questionIds.length} questions`)
@@ -225,7 +252,6 @@ export class Orchestrator {
       } else if (sampling) {
         logger.info(`Using sampling mode: ${sampling.mode}`)
         targetQuestionIds = selectQuestionsBySampling(allQuestions, sampling)
-        checkpoint.sampling = sampling
         logger.info(
           `Sampling selected ${targetQuestionIds.length} questions from ${allQuestions.length} total`
         )

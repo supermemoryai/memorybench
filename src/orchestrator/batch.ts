@@ -2,7 +2,7 @@ import type { ProviderName } from "../types/provider"
 import type { BenchmarkName } from "../types/benchmark"
 import type { SamplingConfig } from "../types/checkpoint"
 import type { BenchmarkResult } from "../types/unified"
-import { orchestrator, CheckpointManager } from "./index"
+import { BenchmarkLoadError, orchestrator, CheckpointManager } from "./index"
 import { createBenchmark } from "../benchmarks"
 import { logger } from "../utils/logger"
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "fs"
@@ -220,9 +220,9 @@ export class BatchManager {
           })
         } catch (error) {
           // Update checkpoint status to persist the failure state
-          const checkpoint = checkpointManager.load(run.runId)
-          if (checkpoint) {
-            checkpointManager.updateStatus(checkpoint, "failed")
+          if (!(error instanceof BenchmarkLoadError)) {
+            const checkpoint = checkpointManager.load(run.runId)
+            if (checkpoint) checkpointManager.updateStatus(checkpoint, "failed")
           }
           throw error
         } finally {
@@ -251,6 +251,8 @@ export class BatchManager {
 
     this.saveManifest(manifest)
 
+    const datasetFailure = failures.find(({ reason }) => reason instanceof BenchmarkLoadError)
+    if (datasetFailure) throw datasetFailure.reason
     return {
       compareId: manifest.compareId,
       manifest,
