@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 import httpx
 
@@ -121,7 +122,7 @@ class Transport:
         return self.run(kind=kind, purpose=purpose, tags=tags, limiter=limiter, attempt=attempt)
 
     def run(self, *, kind: str, purpose: str, tags: dict | None, limiter: RateLimiter | None,
-            attempt: Callable[[], "Attempt"]) -> CallResult:
+            attempt: Callable[[], Attempt]) -> CallResult:
         """Run one logical call. `attempt` performs a single try and reports exactly what was sent and received."""
         seqs: list[int] = []
         last_status: int | None = None

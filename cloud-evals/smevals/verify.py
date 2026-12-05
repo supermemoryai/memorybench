@@ -1,6 +1,7 @@
 """Independent check of a finished run directory.
 
-This reads only the files in the run directory. It does not trust scores.json:
+This reads only recorded files: the run directory and, for a run that reuses
+another run's store or answers, that run's directory beside it. It does not trust scores.json:
 it recomputes the score from the per-question traces, checks each trace against
 the raw ledger, and checks the rules the run claims to have followed. Anyone
 with the published traces can run it.
@@ -10,12 +11,12 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from .ledger import read_ledger, verify_chain
 from .llm import extract_text
-from .pipeline import trace_to_row
+from .pipeline import safe_name, trace_to_row
 
 ALLOWED_SM_HEADERS = {"authorization", "content-type"}
 ALLOWED_SM_ROUTES = [
@@ -125,7 +126,7 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
     missing_docs = 0
     not_ready = 0
     for pu in plan["units"]:
-        path = store_dir / "ingest" / (re.sub(r"[^A-Za-z0-9\-_.]", "_", pu["key"]) + ".json")
+        path = store_dir / "ingest" / (safe_name(pu["key"]) + ".json")
         rec = _read(path) if path.exists() else {"docs": []}
         sent = {d["id"]: d for d in rec["docs"]}
         for pd in pu["docs"]:
@@ -167,7 +168,7 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
     multi_answer = [q for q, n in answer_calls.items() if n > 1]
     multi_search = [q for q, n in search_calls.items() if n > 1]
     for pq in plan["questions"]:
-        path = run_dir / "questions" / (re.sub(r"[^A-Za-z0-9\-_.]", "_", pq["qid"]) + ".json")
+        path = run_dir / "questions" / (safe_name(pq["qid"]) + ".json")
         if not path.exists():
             problems.append(f"{pq['qid']}: no trace")
             continue

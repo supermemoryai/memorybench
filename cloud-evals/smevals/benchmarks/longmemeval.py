@@ -259,7 +259,8 @@ class LongMemEvalS:
 
         `official/hypotheses.jsonl` is the input format of evaluate_qa.py;
         `official/hypotheses.jsonl.eval-results-gpt-4o` is its output format and
-        is what print_qa_metrics.py reads.
+        is what print_qa_metrics.py reads. The file keeps that name whatever
+        model judged; each line records the model the provider reported.
         """
         out = Path(run_dir) / "official"
         out.mkdir(exist_ok=True)
@@ -273,5 +274,9 @@ class LongMemEvalS:
                 fr.write(json.dumps(entry) + "\n")
         return {
             "files": [str(hyp.relative_to(run_dir)), str(res.relative_to(run_dir))],
-            "recheck": f"python {official.local_path(*METRICS)} {res} {self.data_path}",
+            "recheck": f"python {official.shell_path(official.local_path(*METRICS))} {official.shell_path(res)} "
+                       f"{official.shell_path(self.data_path)}",
+            "recheck_note": "print_qa_metrics.py asserts that every label was produced by gpt-4o-2024-08-06 under that "
+                            "exact name. It stops on a run whose judge was replaced, and on one whose judge was reached "
+                            "through a router that reports the model under a prefixed name.",
         }

@@ -54,10 +54,11 @@ What the protocol leaves free: the memory system, the answering model, and the
 answer prompt. The question type is part of the question record but the authors'
 baselines and agent harness do not show it to the answerer, so neither does this
 adapter: there is one reader prompt for every question, and it never sees
-`qtype`. `cfg["reader_prompt"]` is "ours" (the prompt in this file) or "authors"
-(the answer prompt of the authors' baselines, loaded from the pinned file and
-used verbatim). Those choices are in this file and in the run config, and are
-recorded in every trace.
+`qtype`. `cfg["reader_prompt"]` is "ours" (the prompt in this file, used by the
+reported runs), "neutral" (the same prompt without its sentence on how to write
+a time of day; an analysis variant) or "authors" (the answer prompt of the
+authors' baselines, loaded from the pinned file and used verbatim). Those
+choices are in this file and in the run config, and are recorded in every trace.
 """
 
 from __future__ import annotations
@@ -70,13 +71,14 @@ import sys
 import threading
 import time
 import types
+import typing
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Optional
 
 from .. import official
 from ..ledger import sha256_text
@@ -230,7 +232,7 @@ def parse_item_time(value: str) -> datetime:
         raise ValueError(f"unexpected ATM-Bench timestamp format: {value!r}")
     parsed = datetime.fromisoformat(value.strip())
     if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
     return parsed
 
 
@@ -313,7 +315,7 @@ class _FixedArgv(argparse.ArgumentParser):
 
     argv: list[str] = []
 
-    def parse_args(self, args=None, namespace=None):  # noqa: D102
+    def parse_args(self, args=None, namespace=None):
         return super().parse_args(list(self.argv) if args is None else args, namespace)
 
 
@@ -361,7 +363,9 @@ class AtmBench:
 
     # ------------------------------------------------------- official code
     def _load_official(self) -> None:
-        typing_names = {"Any": Any, "Dict": Dict, "Iterable": Iterable, "List": List, "Optional": Optional, "Tuple": Tuple}
+        # The names the authors' files import from `typing`, given to them as the same objects
+        typing_names = {"Any": Any, "Dict": typing.Dict, "Iterable": typing.Iterable, "List": typing.List,  # noqa: UP006
+                        "Optional": Optional, "Tuple": typing.Tuple}  # noqa: UP006
 
         # How the authors render one memory item as text.
         render = official.load_symbols(
@@ -803,8 +807,10 @@ class AtmBench:
             files.append(ground_truth)
         root = official.local_path(CODE, PACKAGE_INIT).parent.parent
         script = official.local_path(CODE, EVAL)
-        command = (f"PYTHONPATH={root} python {script} --ground-truth {ground_truth} --predictions {predictions} "
-                   f"--output-dir {eval_dir} --metrics atm --judge-provider {self.judge_provider} "
+        quoted = official.shell_path
+        command = (f"PYTHONPATH={quoted(root)} python {quoted(script)} --ground-truth {quoted(ground_truth)} "
+                   f"--predictions {quoted(predictions)} "
+                   f"--output-dir {quoted(eval_dir)} --metrics atm --judge-provider {self.judge_provider} "
                    f"--judge-model {self.judge_config['model']} --judge-reasoning-effort {self.judge_config['reasoning_effort']}")
         return {
             "files": [str(f.relative_to(run_dir)) for f in files],

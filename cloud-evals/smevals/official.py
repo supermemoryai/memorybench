@@ -13,6 +13,7 @@ third_party/PINS.toml and third_party/pins.d/*.toml together list everything tha
 from __future__ import annotations
 
 import ast
+import shlex
 import tomllib
 import urllib.request
 from pathlib import Path
@@ -70,7 +71,7 @@ def ensure(source: str, path: str, *, download: bool = True) -> Path:
             raise PinError(f"{source}:{path} missing; run `smevals fetch`")
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".part")
-        req = urllib.request.Request(file_url(entry, path), headers={"User-Agent": "sm-cloud-evals"})
+        req = urllib.request.Request(file_url(entry, path), headers={"User-Agent": "smevals"})
         with urllib.request.urlopen(req, timeout=600) as resp, open(tmp, "wb") as out:
             while block := resp.read(1 << 20):
                 out.write(block)
@@ -123,8 +124,15 @@ def load_symbols(source: str, path: str, names: list[str], *, inject: dict[str, 
         raise PinError(f"{source}:{path} does not define {sorted(missing)}")
     module = ast.Module(body=picked, type_ignores=[])
     namespace: dict[str, Any] = dict(inject or {})
-    exec(compile(module, filename=str(file), mode="exec"), namespace)  # noqa: S102 - pinned, hash-verified upstream code
+    # Runs code from the pinned upstream file only: ensure() above checked its sha256 against the recorded one
+    exec(compile(module, filename=str(file), mode="exec"), namespace)
     return {n: namespace[n] for n in names}
+
+
+def shell_path(path: Path | str) -> str:
+    """A path as one shell word, for the re-check commands a run records. The commands name the pinned files and
+    the run directory where they were on the machine that made the run."""
+    return shlex.quote(str(path))
 
 
 def provenance(source: str, paths: list[str]) -> dict:

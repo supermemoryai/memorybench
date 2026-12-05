@@ -1,18 +1,20 @@
 """Static, browsable report for a run: one index page and one page per question.
 
 Plain HTML files with no external assets, so the report opens from disk or any
-static host. Every page is generated from the run directory alone; the index
-embeds the result of `verify_run` so a reader sees which checks passed.
+static host. Every page is generated from the run directory (and, for a run that
+reuses another run's store or answers, that run's directory beside it); the
+index embeds the result of `verify_run` so a reader sees which checks passed.
 """
 
 from __future__ import annotations
 
 import html
 import json
-import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
+from .pipeline import safe_name as _safe
 from .verify import verify_run
 
 CSS = """
@@ -51,8 +53,19 @@ def _score_class(score: float) -> str:
     return "ok" if score >= 0.999 else ("bad" if score <= 0.001 else "mid")
 
 
-def _safe(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9\-_.]", "_", name)
+def _read(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _prompt_messages(request: dict) -> list[dict]:
+    """The prompt of a judge request as a list of messages: `messages` for chat completions, `input` for the
+    Responses API (a string, or a list of messages)."""
+    if "messages" in request:
+        return request["messages"]
+    prompt = request.get("input")
+    if isinstance(prompt, str):
+        return [{"role": "user", "content": prompt}]
+    return [m for m in prompt or [] if isinstance(m, dict) and "content" in m]
 
 
 def _flatten(results: dict, prefix: str = "") -> list[tuple[str, Any]]:
@@ -117,10 +130,10 @@ def _question_page(t: dict, ledger_note: str) -> str:
     if not calls:
         parts.append("<p class='muted'>Scored by the benchmark's deterministic official metric; no judge model call.</p>")
     for n, c in enumerate(calls, 1):
-        params = {k: v for k, v in c["request"].items() if k != "messages"}
+        params = {k: v for k, v in c["request"].items() if k not in ("messages", "input")}
         parts.append(f"<h3>Judge call {n} &middot; served model {e(c.get('served_model'))} &middot; ledger record {e(c.get('ledger_seq'))}</h3>"
                      f"<pre>{j(params)}</pre>")
-        for m in c["request"].get("messages", []):
+        for m in _prompt_messages(c["request"]):
             parts.append(f"<pre>{e(m['content'] if isinstance(m['content'], str) else json.dumps(m['content']))}</pre>")
         parts.append(f"<h3>Judge response</h3><pre>{e(c.get('response_text'))}</pre>")
     if judge.get("detail"):
@@ -134,16 +147,16 @@ def build_report(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None =
     run_dir = Path(run_dir)
     out = run_dir / "report"
     (out / "q").mkdir(parents=True, exist_ok=True)
-    manifest = json.loads((run_dir / "manifest.json").read_text())
-    plan = json.loads((run_dir / "plan.json").read_text())
-    scores = json.loads((run_dir / "scores.json").read_text())
+    manifest = _read(run_dir / "manifest.json")
+    plan = _read(run_dir / "plan.json")
+    scores = _read(run_dir / "scores.json")
     verification = verify_run(run_dir, aggregate, row_extras)
     ledger_note = ("Ledger record numbers refer to lines of ledger.jsonl in the run directory"
                    + (f" (search and reader calls: run {manifest['answers']['answers_from']})" if manifest.get("answers") else "") + ".")
 
     rows = []
     for pq in plan["questions"]:
-        t = json.loads((run_dir / "questions" / f"{_safe(pq['qid'])}.json").read_text())
+        t = _read(run_dir / "questions" / f"{_safe(pq['qid'])}.json")
         (out / "q" / f"{_safe(pq['qid'])}.html").write_text(_question_page(t, ledger_note), encoding="utf-8")
         rows.append({"id": t["qid"], "f": _safe(t["qid"]), "t": t["qtype"], "s": t["judge"]["score"], "q": t["question"][:160]})
 
@@ -168,9 +181,11 @@ def build_report(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None =
         b.append(f"<tr><td>{e(key)}</td><td class='num'>{_fmt(value)}</td></tr>")
     b.append("</table></div>")
     if scores.get("results_excluding_dev_units"):
-        x = scores["results_excluding_dev_units"]
-        b.append(f"<h3>Excluding the units used to choose settings ({e(', '.join(x['dev_unit_keys']))}; {x['n_questions']} questions)</h3><div class='wrap'><table>")
-        for key, value in _flatten(x["results"]):
+        held_out = scores["results_excluding_dev_units"]
+        dev_units, dev_questions = held_out.get("dev_unit_keys") or [], held_out.get("dev_question_ids") or []
+        used = "; ".join(filter(None, [", ".join(dev_units), f"{len(dev_questions)} named questions" if dev_questions else ""]))
+        b.append(f"<h3>Excluding what was used to choose settings ({e(used)}; {held_out['n_questions']} questions left)</h3><div class='wrap'><table>")
+        for key, value in _flatten(held_out["results"]):
             b.append(f"<tr><td>{e(key)}</td><td class='num'>{_fmt(value)}</td></tr>")
         b.append("</table></div>")
 

@@ -1,8 +1,7 @@
 """Turns a Supermemory search response into the text block the reader model sees.
 
-It prints what the search response contains, in the way Supermemory's own formatter for language models
-does (apps/console-v2/worker/playground/format-memories.ts in the product source): each result with its
-dates, its flags, and the memories Supermemory linked to it.
+It prints what the search response contains, laid out the way Supermemory's own formatter for language
+models lays it out: each result with its dates, its flags, and the memories Supermemory linked to it.
 
 Fields read from each result:
   memory / chunk                 the text
@@ -22,6 +21,8 @@ Nothing is filtered out or re-ranked by a model here; the reader sees what searc
 
 from __future__ import annotations
 
+from datetime import date
+from itertools import pairwise
 from typing import Any
 
 
@@ -49,9 +50,8 @@ def _event_dates(result: dict) -> str:
         return ""
     if len(dates) > 2:
         try:
-            from datetime import date
             days = [date.fromisoformat(d) for d in dates]
-            if all((b - a).days == 1 for a, b in zip(days, days[1:])):
+            if all((b - a).days == 1 for a, b in pairwise(days)):
                 return f"event dates: {dates[0]} to {dates[-1]}"
         except ValueError:
             pass

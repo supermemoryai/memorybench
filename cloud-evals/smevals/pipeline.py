@@ -23,11 +23,12 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import httpx
 
@@ -63,7 +64,8 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _safe(name: str) -> str:
+def safe_name(name: str) -> str:
+    """A unit key or question id as a file name. The one definition used for writing, verifying and reporting."""
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)
 
 
@@ -153,6 +155,7 @@ class Run:
         self._units_by_key: dict[str, Unit] | None = None
         self._unit_lock = threading.Lock()
         self.ledger = Ledger(self.dir / "ledger.jsonl")
+        self._owns_http = http_client is None
         self.http = http_client or httpx.Client()
         tcfg = cfg.get("transport", {})
         self.transport = Transport(
@@ -449,7 +452,7 @@ class Run:
 
         def work(pu: dict) -> None:
             unit = by_key[pu["key"]]
-            path = self.dir / "ingest" / f"{_safe(unit.key)}.json"
+            path = self.dir / "ingest" / f"{safe_name(unit.key)}.json"
             rec = read_json(path) if path.exists() else {
                 "unit": unit.key, "namespace": pu["namespace"], "supporting_context": unit.supporting_context,
                 "docs": [],
@@ -590,7 +593,7 @@ class Run:
         max_reposts = icfg.get("max_reposts", 3)
 
         def work(pu: dict) -> None:
-            path = self.dir / "ingest" / f"{_safe(pu['key'])}.json"
+            path = self.dir / "ingest" / f"{safe_name(pu['key'])}.json"
             if not path.exists():
                 raise StageError(f"{pu['key']} has not been ingested")
             rec = read_json(path)
@@ -666,7 +669,7 @@ class Run:
         plan = self._plan()
         units = {}
         for pu in plan["units"]:
-            rec_path = self.dir / "ingest" / f"{_safe(pu['key'])}.json"
+            rec_path = self.dir / "ingest" / f"{safe_name(pu['key'])}.json"
             rec = read_json(rec_path) if rec_path.exists() else {}
             if not rec.get("ready") or len(rec["ready"]["docs"]) != len(pu["docs"]):
                 raise StageError(f"{pu['key']} is not fully processed; run `await`")
@@ -683,7 +686,7 @@ class Run:
 
     # ----------------------------------------------------------------- answer
     def _trace_path(self, qid: str) -> Path:
-        return self.dir / "questions" / f"{_safe(qid)}.json"
+        return self.dir / "questions" / f"{safe_name(qid)}.json"
 
     def answer(self) -> None:
         if not (self.store_dir / "freeze.json").exists():
@@ -918,3 +921,5 @@ class Run:
 
     def close(self) -> None:
         self.ledger.close()
+        if self._owns_http:
+            self.http.close()

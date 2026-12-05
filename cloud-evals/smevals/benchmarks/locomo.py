@@ -221,7 +221,7 @@ def final_answer(text: str) -> str:
 
 
 def not_mentioned_is_option_a(qid: str) -> bool:
-    return int(hashlib.sha256(f"{CAT5_ORDER_SEED}:{qid}".encode("utf-8")).hexdigest(), 16) % 2 == 0
+    return int(hashlib.sha256(f"{CAT5_ORDER_SEED}:{qid}".encode()).hexdigest(), 16) % 2 == 0
 
 
 def _function(source: str, path: str, name: str) -> ast.FunctionDef:

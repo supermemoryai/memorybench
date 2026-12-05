@@ -13,8 +13,9 @@ import hashlib
 import json
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 GENESIS = "0" * 64
 
@@ -52,7 +53,7 @@ class Ledger:
             rec = json.loads(last)
             self._seq = rec["seq"]
             self._head = rec["hash"]
-        self._fh = open(self.path, "a", encoding="utf-8")
+        self._fh = open(self.path, "a", encoding="utf-8")  # noqa: SIM115 - held for the run, closed by close()
 
     @property
     def head(self) -> str:

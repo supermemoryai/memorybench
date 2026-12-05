@@ -38,11 +38,11 @@ from __future__ import annotations
 import ast
 import json
 import re
+import typing
 from collections import defaultdict
 from datetime import date
 from importlib import metadata
 from pathlib import Path
-from typing import List, Tuple
 
 from scipy.stats import kendalltau
 
@@ -203,7 +203,7 @@ def sessions_of(chat: list, tier: str) -> list[list[list[dict]]]:
     the file). The 10M files nest sessions under ten `{"plan-N": [...]}` objects; they are walked exactly as
     the authors' `long_term_memory_methods.py` walks them.
     """
-    batches = [batch for plan in chat for batch in list(plan.values())[0]] if tier == "10M" else chat
+    batches = [batch for plan in chat for batch in next(iter(plan.values()))] if tier == "10M" else chat
     return [batch["turns"] for batch in batches]
 
 
@@ -392,7 +392,9 @@ class Beam:
         repair, self._json_repair_version = _repair_json()
         helpers = ["parse_json_response", "llm_equivalence", "align_with_llm", "event_ordering_score"]
         syms = official.load_symbols(*COMPUTE_METRICS, helpers + sorted(set(self._dispatch.values())), inject={
-            "re": re, "json": json, "List": List, "Tuple": Tuple, "kendalltau": kendalltau, "repair_json": repair,
+            # List and Tuple: what the authors' file imports from `typing`, given to it as the same objects
+            "re": re, "json": json, "List": typing.List, "Tuple": typing.Tuple,  # noqa: UP006
+            "kendalltau": kendalltau, "repair_json": repair,
             "unified_llm_judge_base_prompt": self.judge_prompt})
         self._evaluate = {ability: syms[fn] for ability, fn in self._dispatch.items()}
         self._loaded: tuple[list[Unit], list[Question]] | None = None
@@ -408,7 +410,7 @@ class Beam:
             raise official.PinError(
                 f"BEAM {self.tier}: the authors ship chat_trunecated.json for {TRUNCATED[self.tier]} conversations but "
                 f"{len(present)} are pinned in third_party/pins.d/beam.toml. Pin the missing files before running this "
-                "tier (for 10M only conversation 1 has been pinned so far).")
+                "tier (the 10M tier has only conversation 1 pinned and has not been run).")
         files = {}
         for n in range(1, TIERS[self.tier] + 1):
             full = f"chats/{self.tier}/{n}/chat.json"
@@ -637,11 +639,11 @@ class Beam:
                 files.append(str((conv_dir / name).relative_to(run_dir)))
         return {
             "files": files,
-            "recheck": f"python {official.local_path(*REPORT_RESULTS)} --evaluation_directory {out} "
-                       f"--row_names {OFFICIAL_EVALUATION_FILE} --output_filename beam_report.xlsx",
+            "recheck": f"python {official.shell_path(official.local_path(*REPORT_RESULTS))} --evaluation_directory "
+                       f"{official.shell_path(out)} --row_names {OFFICIAL_EVALUATION_FILE} --output_filename beam_report.xlsx",
             "recheck_note": "Needs pandas and openpyxl. Writes one row with the ten per-ability means; the paper's "
                             "Average is the mean of that row. It expects every conversation to have all ten abilities.",
             "rejudge": f"from a checkout of the pinned BEAM commit with an OpenAI key in src/llms_config.json: "
-                       f"python -m src.evaluation.run_evaluation --input_directory {out} --chat_size {self.tier} "
+                       f"python -m src.evaluation.run_evaluation --input_directory {official.shell_path(out)} --chat_size {self.tier} "
                        f"--start_index 0 --end_index {len(by_conv)} --allowed_result_files {OFFICIAL_RESULT_FILE}",
         }

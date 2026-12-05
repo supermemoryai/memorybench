@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 from .llm import ChatResult
 
@@ -59,13 +60,26 @@ class JudgeOutcome:
 
 # A judge-side model call. Adapters receive this instead of a client so that every
 # call they make is recorded; they supply the official model id and parameters.
-JudgeChat = Callable[..., ChatResult]  # (model=, messages=, params=, tags=) -> ChatResult
+#   chat(model=, messages=, params=, tags=)        a chat completion
+#   chat(api="responses", body=, tags=)            a Responses API request, `body` sent as given
+JudgeChat = Callable[..., ChatResult]
 
 
 class Benchmark(Protocol):
+    """What the pipeline needs from a benchmark adapter.
+
+    An adapter may also define any of these; the pipeline uses each one that exists:
+      context_options() -> dict                  defaults for the context formatter (smevals/context.py)
+      reference_date(q) -> str | None            the date a question is asked on, when the dataset gives one
+      row_extras(trace) -> dict                  extra per-question fields for `aggregate`, derived from a trace
+      export_official(run_dir, traces) -> dict   the run written in the authors' own file formats
+    """
+
     name: str
 
-    def __init__(self, cfg: dict, data_dir: Path) -> None: ...
+    def __init__(self, cfg: dict, data_dir: Path) -> None:
+        """`cfg` is the run config's [benchmark] table. `data_dir` is [run].data_dir, for an adapter that reads
+        local files; the four adapters here read pinned files from third_party/cache and ignore it."""
 
     def provenance(self) -> dict:
         """Dataset files with sha256, pinned upstream commits, and the official protocol facts."""
