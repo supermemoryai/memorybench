@@ -8,6 +8,13 @@
 .env
 .env.local
 
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+
 # UI
 ui/node_modules/
 ui/.next/

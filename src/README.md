@@ -2,7 +2,8 @@
 
 ```
 src/
-├── benchmarks/      # Benchmark adapters (LoCoMo, LongMemEval, ConvoMem)
+├── benchmarks/      # One folder per benchmark (LoCoMo, LongMemEval, ConvoMem, BEAM, ATM-Bench, DolphinBench)
+├── protocol/        # Protocol runner (Python): authors' own scoring, every request recorded
 ├── providers/       # Memory provider integrations (Supermemory, Mem0, Zep)
 ├── judges/          # LLM-as-judge implementations (OpenAI, Anthropic, Google)
 ├── orchestrator/    # Pipeline execution and checkpointing
