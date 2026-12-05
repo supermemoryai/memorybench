@@ -168,6 +168,15 @@ Runs persist to `data/runs/{runId}/`:
 
 Re-running same ID resumes. Use `--force` to restart.
 
+## Harnesses behind Supermemory's published results
+
+The benchmark results on [supermemory.ai/research](https://supermemory.ai/research) were not produced by the pipeline above. They come from two harnesses that live in this repository, each run against the hosted Supermemory API. Each has its own README with the protocol, the configs of the reported runs and how to run it.
+
+| Benchmarks | Harness | What it is |
+|------------|---------|------------|
+| LongMemEval-S, LoCoMo, BEAM (100K, 500K, 1M), ATM-Bench | [cloud-evals/](cloud-evals/README.md) | Python. Runs each benchmark with its authors' own judge prompts and scoring code, fetched at a pinned commit, and records every request in a hash-chained ledger so a run can be checked from its files. |
+| DolphinBench | [dolphinbench/](dolphinbench/README.md) | Python driver for DolphinBench's own runner, simulated apps and grader, with Supermemory as the agent's memory. |
+
 ## Extending
 
 | Component | Guide |
