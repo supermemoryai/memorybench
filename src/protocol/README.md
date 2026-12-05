@@ -81,8 +81,8 @@ results, the context the reader was given, both answers and the verdicts.
 so the exact files behind the question runs of 2026-11-19 (hashes `b623dd47…`,
 `36d05b26…`, `572fc583…`) were not kept. This repository's history has the
 source as it stood after them, hash `aa5eec90…`, which the BEAM re-judge runs
-recorded (the commit that first adds it, under `cloud-evals/smevals/`). Since
-then the code was cleaned up and moved here, without changing what is ingested,
+recorded (the commit that first adds the runner). Since then the code was
+cleaned up and moved into this layout, without changing what is ingested,
 searched, asked, judged or scored: with the current files `protocol verify`
 passes on all twelve reported runs and recomputes each score from its traces.
 
