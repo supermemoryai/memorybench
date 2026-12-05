@@ -76,6 +76,8 @@ class Supermemory:
         self.ledger = ledger
         self.persona = persona
         self.phase = phase
+        # The date search treats as "today" (set per conversation by the harness when the run asks for it)
+        self.reference_date = None
         self._sm, self._client = _sdk_client(api_key, self.base_url)
         # The SDK puts path parameters into the URL as given; the API expects them percent-encoded
         self._namespace = _quote(namespace)
@@ -202,6 +204,8 @@ class Supermemory:
         if mode is not None:
             body["searchMode"] = mode
         options = {SDK_SEARCH_ARGS[key]: value for key, value in body.items()}
+        if self.reference_date:
+            options["extra_headers"] = {REFERENCE_DATE_HEADER: self.reference_date}
         result = _as_dict(self._call("POST", self._ns("/search"), lambda: self._client.search(
             self._namespace, **options), op="search"))
         # Query rewriting and reranking are billed as operations
@@ -395,6 +399,21 @@ def _sdk_client(api_key, base_url):
             client = _SDK_CLIENTS[(api_key, base_url)] = supermemory.Supermemory(
                 api_key=api_key, base_url=base_url, timeout=TIMEOUT, max_retries=0)
     return supermemory, client
+
+
+# Search reads date phrases in a query ("last week", "in April") against the current date. A benchmark's history is
+# dated years before the run, so a run can send the conversation's own date instead. The header is not in the public
+# API reference: a run that sends it records `reference_date: true` in its memory settings.
+REFERENCE_DATE_HEADER = "x-supermemory-reference-date"
+
+
+def reference_date(value):
+    """A conversation's date as the header takes it (UTC, to the second). A date with no zone is read as UTC."""
+    from datetime import datetime, timezone
+    when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _epoch(value):

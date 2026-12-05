@@ -8,6 +8,8 @@ Stages wrap DolphinBench's own runner (DolphinBench's evidence, grading and pack
                              persona and the tests answerable from them)
   ingest RUN                 process the full history (paid)
   evaluate RUN               run and grade the 600 tests (paid)
+  retest RUN CONFIG --name N run the tests again on RUN's frozen memory with CONFIG's recall settings, in a new
+                             folder (paid); nothing is ingested and RUN is left untouched
   package RUN                build the submission ZIP (no calls)
   status RUN                 progress, cost and health so far (runs and pilots)
   reconcile RUN              clear interactions interrupted mid-flight so a resume reruns them
@@ -104,7 +106,7 @@ def runner_module():
     from harness import runner
     from graders import llm_judge
     from mb_judge import openai_judge
-    if judge_transport() == "openai":
+    if judge_transport() != "azure":  # OpenAI itself, or the same request through a router (mb_judge)
         llm_judge._call_azure = openai_judge(llm_judge)
     return runner
 
@@ -213,6 +215,31 @@ def package(args):
 # With --window, the release's fact sources pick which tests run, before anything starts. The agent and memory get the
 # same requests as in a full run and never see facts or grading data.
 
+def slice_release(R, plan):
+    """Makes DolphinBench's runner read only the plan's slice of the release (a pilot's pilot.json)."""
+    full = R.read_release
+
+    def sliced(root):
+        release = full(root)
+        out = {}
+        for persona in plan["personas"]:
+            part = dict(release[persona])
+            if plan["window"]:
+                part["sessions"] = part["sessions"][:plan["window"]]
+                kept = {spec["id"] for spec in part["sessions"]}
+                facts = part["facts"]
+                part["tests"] = [t for t in part["tests"] if t["load_bearing_facts"] and all(
+                    set(facts[f]["source_session_ids"]) <= kept for f in t["load_bearing_facts"])]
+            else:
+                part["sessions"] = part["sessions"][:plan["sessions"]]
+                part["tests"] = part["tests"][:plan["tests"]]
+            out[persona] = part
+        print(", ".join(f"{p}: {len(v['sessions'])} messages, {len(v['tests'])} tests" for p, v in out.items()),
+              flush=True)
+        return out
+    R.read_release = sliced
+
+
 def pilot(args):
     directory = DATA / "pilots" / args.name
     personas = PERSONAS if args.persona == "all" else (args.persona,)
@@ -227,27 +254,7 @@ def pilot(args):
         run_yaml = write_run(directory, load_config(args.config), f"pilot-{args.name}")
         (directory / "pilot.json").write_text(json.dumps(plan))
     R = runner_module()
-    full = R.read_release
-
-    def sliced(root):
-        release = full(root)
-        out = {}
-        for persona in personas:
-            part = dict(release[persona])
-            if args.window:
-                part["sessions"] = part["sessions"][:args.window]
-                kept = {spec["id"] for spec in part["sessions"]}
-                facts = part["facts"]
-                part["tests"] = [t for t in part["tests"] if t["load_bearing_facts"] and all(
-                    set(facts[f]["source_session_ids"]) <= kept for f in t["load_bearing_facts"])]
-            else:
-                part["sessions"] = part["sessions"][:args.sessions]
-                part["tests"] = part["tests"][:args.tests]
-            out[persona] = part
-        print(", ".join(f"{p}: {len(v['sessions'])} messages, {len(v['tests'])} tests" for p, v in out.items()),
-              flush=True)
-        return out
-    R.read_release = sliced
+    slice_release(R, plan)
     install_parallel(R, args.workers, grade=args.grade)
     paid = ["--confirm-paid-calls"] if args.confirm_paid_calls else []
     stages = ("ingest", "evaluate") if (directory / "output" / "run.json").exists() else ("prepare", "ingest", "evaluate")
@@ -256,6 +263,70 @@ def pilot(args):
         if code:
             return code
     report(directory / "output", directory / "run.yaml", extrapolate=True)
+
+
+# ---- retest: the same frozen memory, asked again under other recall settings ----
+# What is in memory was decided by the source run's ingestion. A retest may change only how the agent reads it
+# (memory.recall and memory.reference_date); the agent, the memory settings and the namespaces must be the source's.
+RETEST_MAY_CHANGE = ("recall", "reference_date")
+
+
+def retest(args):
+    import yaml
+    source = run_dir(args.run)
+    old = yaml.safe_load((source / "run.yaml").read_text())
+    new = {**load_config(args.config), "run_name": old["options"]["run_name"]}
+    adapter = new.pop("adapter", ADAPTER)
+    fixed = lambda options: {**options, "memory": {k: v for k, v in options["memory"].items()  # noqa: E731
+                                                   if k not in RETEST_MAY_CHANGE}}
+    if adapter != old["adapter"] or fixed(new) != fixed(old["options"]):
+        differing = sorted(k for k in set(new) | set(old["options"]) if fixed(new).get(k) != fixed(old["options"]).get(k))
+        raise SystemExit(f"{args.config} differs from {args.run} outside memory.{'/'.join(RETEST_MAY_CHANGE)} "
+                         f"(in: {', '.join(differing) or 'adapter'}); a retest only changes how memory is read")
+    for persona in PERSONAS:
+        if (source / "pilot.json").exists() and persona not in json.loads((source / "pilot.json").read_text())["personas"]:
+            continue
+        if not (source / "output" / "checkpoints" / f"{persona}.json").exists():
+            raise SystemExit(f"{args.run} has not frozen {persona}'s memory yet")
+    directory = source.parent / args.name
+    output = directory / "output"
+    plan = json.loads((source / "pilot.json").read_text()) if (source / "pilot.json").exists() else None
+    if (directory / "run.yaml").exists():
+        if json.loads((directory / "retest.json").read_text())["source"] != args.run:
+            raise SystemExit(f"{directory} exists and is not a retest of {args.run}; pick a new --name")
+        print(f"Resuming retest {args.name}")
+    else:
+        write_run(directory, {**load_config(args.config), "adapter": adapter}, old["options"]["run_name"])
+        if plan:
+            (directory / "pilot.json").write_text(json.dumps(plan))
+        changed = {k: {"source": old["options"]["memory"].get(k), "retest": new["memory"].get(k)}
+                   for k in RETEST_MAY_CHANGE if old["options"]["memory"].get(k) != new["memory"].get(k)}
+        (directory / "retest.json").write_text(json.dumps({"source": args.run, "changed": changed}, indent=2))
+    run_yaml = directory / "run.yaml"
+    R = runner_module()
+    if plan:
+        slice_release(R, plan)
+    install_parallel(R, args.workers, grade=True)
+    if not (output / "run.json").exists():
+        code = R.main(["prepare", "--config", str(run_yaml)])
+        if code:
+            return code
+        # What the test stage reads from an ingestion: the frozen checkpoints and the ingestion cost
+        import shutil
+        for part in ("checkpoints", "costs/ingestion.json", "memorybench/checkpoints"):
+            origin = source / "output" / part
+            if origin.is_dir():
+                shutil.copytree(origin, output / part)
+            else:
+                (output / part).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(origin, output / part)
+    code = R.main(["evaluate", "--config", str(run_yaml)] + (["--confirm-paid-calls"] if args.confirm_paid_calls else []))
+    if code:
+        return code
+    grades = [json.loads(f.read_text()) for f in sorted((output / "grades").glob("*/*.json"))]
+    passed = sum(all(c["passed"] is True for c in g["checks"]) for g in grades)
+    print(f"retest of {args.run}: {passed}/{len(grades)} passed; changed: "
+          f"{json.loads((directory / 'retest.json').read_text())['changed']}")
 
 
 # ---- reconcile ----
@@ -505,6 +576,9 @@ def main(argv=None):
         p.add_argument("--confirm-paid-calls", action="store_true")
         p.add_argument("--sequential", action="store_true", help="DolphinBench's own one-at-a-time loop")
         p.add_argument("--workers", type=int, default=8, help="parallel tests (ingestion runs one thread per persona)")
+    p = sub.add_parser("retest"); p.add_argument("run"); p.add_argument("config"); p.add_argument("--name", required=True)
+    p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--confirm-paid-calls", action="store_true")
     p = sub.add_parser("package"); p.add_argument("run")
     p = sub.add_parser("status"); p.add_argument("run")
     p = sub.add_parser("reconcile"); p.add_argument("run")
@@ -522,7 +596,7 @@ def main(argv=None):
     if args.stage != "setup" and not (RELEASE / "manifest.json").exists():
         raise SystemExit(f"DolphinBench not found at {RELEASE}; run setup first")
     return {"setup": setup, "prepare": prepare, "estimate": estimate, "pilot": pilot, "ingest": ingest,
-            "evaluate": evaluate, "package": package, "status": status, "reconcile": reconcile,
+            "evaluate": evaluate, "retest": retest, "package": package, "status": status, "reconcile": reconcile,
             "hermes-image": hermes_image}[args.stage](args)
 
 

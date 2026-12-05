@@ -11,8 +11,18 @@ import urllib.request
 JUDGE_PRICES_PER_1M = {"input": 4.00, "cached_input": 0.40, "output": 20.00}
 
 
+# Where the OpenAI-format judge request goes when there is no Azure deployment. The defaults are OpenAI itself; a run
+# through a router sets MB_JUDGE_BASE_URL (for example https://openrouter.ai/api/v1), MB_JUDGE_KEY_ENV (the name of
+# the variable holding that router's key) and MB_JUDGE_MODEL_PREFIX (for example "openai/"). The request body is the same.
+JUDGE_BASE_URL = os.environ.get("MB_JUDGE_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+JUDGE_KEY_ENV = os.environ.get("MB_JUDGE_KEY_ENV", "OPENAI_API_KEY")
+JUDGE_MODEL_PREFIX = os.environ.get("MB_JUDGE_MODEL_PREFIX", "")
+
+
 def judge_transport():
-    return "azure" if os.environ.get("AZURE_OPENAI_ENDPOINT") else "openai"
+    if os.environ.get("AZURE_OPENAI_ENDPOINT"):
+        return "azure"
+    return "openai" if "api.openai.com" in JUDGE_BASE_URL else f"openai via {JUDGE_BASE_URL.split('/')[2]}"
 
 
 def openai_judge(llm_judge):
@@ -22,10 +32,10 @@ def openai_judge(llm_judge):
     llm_judge.RETRYABLE_HTTP_STATUS = set(llm_judge.RETRYABLE_HTTP_STATUS) | {520, 521, 522, 523, 524}
 
     def call(system_prompt, user_prompt, config, timeout=120):
-        key = os.environ.get("OPENAI_API_KEY", "")
+        key = os.environ.get(JUDGE_KEY_ENV, "")
         if not key:
-            raise RuntimeError("Missing OPENAI_API_KEY for the judge")
-        model = config.get("azure_deployment", llm_judge.AZURE_DEPLOYMENT)
+            raise RuntimeError(f"Missing {JUDGE_KEY_ENV} for the judge")
+        model = JUDGE_MODEL_PREFIX + config.get("azure_deployment", llm_judge.AZURE_DEPLOYMENT)
         body = {
             "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
             "max_completion_tokens": llm_judge.DEFAULT_MAX_TOKENS,
@@ -33,7 +43,7 @@ def openai_judge(llm_judge):
             "response_format": {"type": "json_object"},
         }
         request = urllib.request.Request(
-            "https://api.openai.com/v1/chat/completions", data=json.dumps({"model": model, **body}).encode(),
+            f"{JUDGE_BASE_URL}/chat/completions", data=json.dumps({"model": model, **body}).encode(),
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, method="POST")
         started = time.monotonic()
         raw = llm_judge._urlopen_json(request, timeout, model=model)

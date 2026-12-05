@@ -21,7 +21,7 @@ from harness.submission import token_counts
 
 from mb_agent import ChatModel, final_reply, run_conversation
 from mb_judge import judge_transport
-from mb_memory import SUPERMEMORY_PRICES, MemoryUnavailable, NoMemory, Supermemory
+from mb_memory import SUPERMEMORY_PRICES, MemoryUnavailable, NoMemory, Supermemory, reference_date
 
 HERE = Path(__file__).resolve().parent
 PERSONA_NAMES = {"morgan": "Morgan", "alex": "Alex", "riley": "Riley"}
@@ -144,6 +144,8 @@ class MemorybenchHarness:
         persona, phase = request.persona, request.phase
         name = PERSONA_NAMES.get(persona, persona.title())
         memory = self._memory(persona, writable=(phase == "ingestion"), phase=phase)
+        if self.provider == "supermemory" and self.memory_config.get("reference_date"):
+            memory.reference_date = reference_date(request.narrative_time)
         if phase == "ingestion":
             self._configure(persona, memory)
 
