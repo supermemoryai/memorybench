@@ -7,6 +7,8 @@ import { statusCommand } from "./commands/status"
 import { listQuestionsCommand } from "./commands/list-questions"
 import { showFailuresCommand } from "./commands/show-failures"
 import { serveCommand } from "./commands/serve"
+import { dolphinbenchCommand } from "./commands/dolphinbench"
+import { protocolCommand } from "./commands/protocol"
 import { getAvailableProviders } from "../providers"
 import { getAvailableBenchmarks } from "../benchmarks"
 import { listModelsByProvider, MODEL_ALIASES, DEFAULT_ANSWERING_MODEL } from "../utils/models"
@@ -27,6 +29,9 @@ Commands:
   show-failures   Show failed questions from a run with full debugging data
   status          Check run status
   serve           Start the web UI server
+  dolphinbench    DolphinBench (agent + simulated apps); see src/benchmarks/dolphinbench/README.md
+  protocol        A benchmark under its authors' own protocol, every request recorded (LongMemEval-S,
+                  LoCoMo, BEAM, ATM-Bench); see src/protocol/README.md
   help            Show help (use 'help providers', 'help models', 'help benchmarks' for details)
 
 Examples:
@@ -189,6 +194,12 @@ export async function cli(args: string[]): Promise<void> {
       break
     case "serve":
       await serveCommand(commandArgs)
+      break
+    case "dolphinbench":
+      await dolphinbenchCommand(commandArgs)
+      break
+    case "protocol":
+      await protocolCommand(commandArgs)
       break
     case "help":
     case "--help":

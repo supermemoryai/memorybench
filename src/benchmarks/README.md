@@ -1,6 +1,23 @@
 # Benchmarks
 
-Benchmark dataset adapters. Each benchmark implements the `Benchmark` interface.
+One folder per benchmark. A benchmark can be run in up to two ways, and its folder holds what each needs:
+
+| Benchmark | Folder | Pipeline (`run`, any provider) | Protocol run (authors' scoring, every request recorded) |
+|-----------|--------|-------------------------------|----------------------------------------------------------|
+| LoCoMo | `locomo/` | `index.ts` | `adapter.py`, `PROTOCOL.md`, `pins.toml`, `configs/` |
+| LongMemEval | `longmemeval/` | `index.ts` | `adapter.py`, `PROTOCOL.md`, `pins.toml`, `configs/` (LongMemEval-S) |
+| ConvoMem | `convomem/` | `index.ts` | |
+| BEAM | `beam/` | | `adapter.py`, `PROTOCOL.md`, `pins.toml`, `configs/` |
+| ATM-Bench | `atmbench/` | | `adapter.py`, `PROTOCOL.md`, `pins.toml`, `configs/` |
+| DolphinBench | `dolphinbench/` | | its own driver around DolphinBench's runner and grader; see `dolphinbench/README.md` |
+
+- **Pipeline**: `bun run src/index.ts run -p <provider> -b <benchmark>`. The benchmark is a TypeScript adapter implementing the `Benchmark` interface below; prompts and judge are shared across providers.
+- **Protocol run**: `bun run src/index.ts protocol run -c src/benchmarks/<name>/configs/<file>.toml -r <run id>`. The benchmark is a Python adapter for the runner in [`src/protocol`](../protocol/README.md), which executes the authors' own judge prompts and scoring code from pinned files and keeps a ledger of every request. These are the runs behind Supermemory's published results.
+- **DolphinBench**: `bun run src/index.ts dolphinbench <stage>`.
+
+## Pipeline adapters
+
+Each one implements the `Benchmark` interface.
 
 ## Interface
 
@@ -35,7 +52,7 @@ interface Benchmark {
 - `getGroundTruth()` - Return expected answer string
 - `getQuestionTypes()` - Return `{ [id]: { id, alias, description } }`
 
-## Existing Benchmarks
+## Pipeline benchmarks
 
 | Benchmark | Source | Description |
 |-----------|--------|-------------|
