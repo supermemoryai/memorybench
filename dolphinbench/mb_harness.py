@@ -96,6 +96,53 @@ def _app_calls(sent, log_path):
     return calls
 
 
+NAMESPACE_MAX = 100  # Supermemory's limit on a namespace name
+
+
+def namespace_name(prefix, run_name, persona):
+    """`<prefix>-<run>-<persona>` with characters a namespace can't hold replaced. A name over the limit is refused
+    rather than cut: cutting would drop the persona and put all three histories in one namespace."""
+    name = re.sub(r"[^a-zA-Z0-9_:-]", "_", f"{prefix}-{run_name}-{persona}")
+    if len(name) > NAMESPACE_MAX:
+        raise ValueError(f"namespace {name!r} is longer than {NAMESPACE_MAX} characters; "
+                         "shorten memory.namespace_prefix or the run name")
+    return name
+
+
+def usage_cost_usd(usage, prices):
+    """One model response's cost: its API-reported usage, read by DolphinBench's `token_counts`, at the config's
+    `agent.prices_per_1m`.
+
+    Tokens written to the prompt cache are priced at `cache_write` when the config gives that price, and as plain
+    input otherwise. OpenAI-shaped usage reports them inside the input details (`cache_write_tokens`), where
+    `token_counts` leaves them in the input count, so they are taken out of it here."""
+    if any(prices.get(k) is None for k in ("input", "cached_input", "output")):
+        raise ValueError("Set agent.prices_per_1m (input, cached_input, output) to report cost")
+    tokens = token_counts(usage)
+    fresh, written = tokens["input_tokens"], tokens["cache_creation_input_tokens"]
+    if not written:
+        details = usage.get("input_tokens_details") or usage.get("prompt_tokens_details") or {}
+        nested = details.get("cache_write_tokens") if isinstance(details, dict) else None
+        if type(nested) is int and 0 < nested <= fresh:
+            fresh, written = fresh - nested, nested
+    return (fresh * prices["input"]
+            + written * prices.get("cache_write", prices["input"])
+            + tokens["cache_read_input_tokens"] * prices["cached_input"]
+            + tokens["output_tokens"] * prices["output"]) / 1e6
+
+
+def memory_cost_usd(records):
+    """Supermemory's list price for the tokens stored, searches and operations in a phase's ledger records."""
+    totals = {}
+    for record in records:
+        if record["t"] == "memory":
+            totals[record["op"]] = totals.get(record["op"], 0) + record["n"]
+    p = SUPERMEMORY_PRICES
+    return (totals.get("memory_tokens", 0) / 1000 * p["memory_per_1k_tokens"]
+            + totals.get("search", 0) / 1000 * p["search_per_1k_queries"]
+            + totals.get("operation", 0) / 1000 * p["operation_per_1k"])
+
+
 class MemorybenchHarness:
     def __init__(self, options, work_dir):
         self.options = options
@@ -243,31 +290,19 @@ class MemorybenchHarness:
         for record in self.ledger.records(phase):
             if record["t"] != "agent":
                 continue
-            if any(prices.get(k) is None for k in ("input", "cached_input", "output")):
-                raise ValueError("Set agent.prices_per_1m (input, cached_input, output) to report cost")
-            tokens = token_counts(record["usage"])  # DolphinBench's reading of any usage shape
-            agent_usd += ((tokens["input_tokens"] + tokens["cache_creation_input_tokens"]) * prices["input"]
-                          + tokens["cache_read_input_tokens"] * prices["cached_input"]
-                          + tokens["output_tokens"] * prices["output"]) / 1e6
+            agent_usd += usage_cost_usd(record["usage"], prices)
         return round(agent_usd + self.memory_cost(phase), 6)
 
     def memory_cost(self, phase):
         if self.provider != "supermemory":
             return 0.0
-        totals = {}
-        for record in self.ledger.records(phase):
-            if record["t"] == "memory":
-                totals[record["op"]] = totals.get(record["op"], 0) + record["n"]
-        p = SUPERMEMORY_PRICES
-        return (totals.get("memory_tokens", 0) / 1000 * p["memory_per_1k_tokens"]
-                + totals.get("search", 0) / 1000 * p["search_per_1k_queries"]
-                + totals.get("operation", 0) / 1000 * p["operation_per_1k"])
+        return memory_cost_usd(self.ledger.records(phase))
 
     # ---- helpers ----
 
     def _namespace(self, persona):
         prefix = self.memory_config.get("namespace_prefix", "dolphinbench")
-        return re.sub(r"[^a-zA-Z0-9_:-]", "_", f"{prefix}-{self.run_name}-{persona}")[:100]
+        return namespace_name(prefix, self.run_name, persona)
 
     def _memory(self, persona, writable, phase):
         if self.provider == "none":

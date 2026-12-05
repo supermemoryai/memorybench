@@ -14,7 +14,7 @@ memorybench runs it with DolphinBench's own runner, simulated apps, grader and s
 | Ingestion | Each history message goes, unchanged, to the agent in a fresh conversation. Memory recall runs before the agent replies. The conversation is then saved to memory as one document dated with the message's own date. Personas run in parallel, each one's history in order. |
 | Freeze | Waits until every saved document has finished memory processing, then fingerprints the stored documents and memories. |
 | Tests | Fresh conversation and fresh app state per test. Memory is read-only: write calls raise in code, and evaluation refuses to start if the fingerprint changed. |
-| Grading | DolphinBench's grader: deterministic checks plus Azure `gpt-5.6-sol` (medium) for semantic checks. A test passes only if every check passes. |
+| Grading | DolphinBench's grader: deterministic checks plus `gpt-5.6-sol` (medium) for semantic checks, on Azure as in DolphinBench or through the routes under [Running](#running). A test passes only if every check passes. |
 
 The agent is a plain tool-calling loop over OpenAI's Responses API (`"api": "responses"`, needed for gpt-5.6 reasoning with tools on OpenAI) or any Chat Completions endpoint (`"api": "chat"`, OpenAI or Azure), up to 60 model calls per conversation. Every response is recorded with its API-reported token usage.
 
@@ -24,7 +24,8 @@ The agent is a plain tool-calling loop over OpenAI's Responses API (`"api": "res
 - `profileBuckets` (name → description) are set on each namespace before its first conversation. Supermemory sorts memories into buckets while it forms them and doesn't backfill, and buckets can only be set on an existing namespace, so the driver creates it with a placeholder document, sets the buckets and removes the placeholder.
 - `supportingContext` is sent with every stored conversation (which also sets it on the namespace), written for this task (an assistant acting for the user later). `{persona}` is replaced with the persona's name in it and in bucket descriptions.
 - Each ingestion conversation is stored with the message's timestamp in Supermemory's `date` field. `capture: "conversation"` stores the user message and the reply; `"user"` stores only the user message.
-- Recall before each agent turn: the markdown profile without the sections in `recall.profile_exclude` (by default the sampled "Recent Memories"), capped at `profile_max_chars`, plus the top `limit` hybrid results.
+- Recall before each agent turn: the markdown profile without the sections in `recall.profile_exclude` (the Supermemory configs here leave out the sampled "Recent Memories"; with the key absent nothing is left out), at most `profile_max_items` entries per section, capped at `profile_max_chars`, plus the top `recall.limit` hybrid results, each cut at `recall.max_chars`. `recall.during_ingestion: false` turns recall off while the history is read.
+- `reference_date: true` sends each conversation's own date to search in the header `x-supermemory-reference-date`, so a date phrase in a query ("last week") is read against that date and not the day of the run. The header is not in Supermemory's public API reference. It is off unless the config sets it, and a run that sets it records it in its identity. The value is the conversation's timestamp as a UTC instant: a test, dated with a bare day, sends midnight UTC of that day; a history message sent in the evening west of UTC sends an instant on the next UTC day.
 - Agent tools: `supermemory_search`, `supermemory_profile` (the full markdown profile), `supermemory_read_document`. In memorybench's own loop there are no write tools; memory is written only by capture during ingestion. (The Hermes plugin also has write tools; see below.)
 - Search settings (`searchMode`, `limit`, `threshold`, `rerank`, `rewriteQuery`, `include`) and `dreaming` use the same keys as memorybench's `--provider-config` for Supermemory.
 
@@ -40,8 +41,28 @@ One system prompt for ingestion and tests: DolphinBench's reference persona line
 | `configs/supermemory-dynamic.json` | Supermemory, `dreaming: "dynamic"` |
 | `configs/none.json` | No memory, same agent and apps. This is the floor for this agent loop. |
 | `configs/hermes-supermemory.json` | Supermemory instant settings, with Hermes as the agent (below) |
+| `configs/supermemory-instant-openrouter.json` | The reported run (below): the instant settings with `reference_date: true`, the agent's model reached through OpenRouter |
+| `configs/supermemory-instant-openrouter-fullprofile.json` | Retest of the reported run: `profile_max_chars` 40000 instead of 12000 |
+| `configs/supermemory-instant-openrouter-noheader.json` | Retest of the reported run: `reference_date: false` |
 
-The configs use `gpt-5.6-luna` on OpenAI at its list price. For another model, set `base_url` and `prices_per_1m` (USD per 1M input, cached input and output tokens); cost reporting refuses to guess.
+The first four use `gpt-5.6-luna` on OpenAI at its list price. For another model or endpoint, set `model`, `base_url`, `api_key_env` and `prices_per_1m` (USD per 1M tokens: `input`, `cached_input`, `output`, and optionally `cache_write` for tokens written to the prompt cache, which are priced as input when it is absent); cost reporting refuses to guess. Other agent keys: `api` (`responses` or `chat`), `auth` (`bearer` or `api-key` for Azure), `reasoning_effort`, `max_turns`, `max_completion_tokens`, `parallel_tool_calls`, `timeout_seconds`.
+
+### The reported run
+
+Supermemory's published DolphinBench result is one full run of memorybench's own loop, made on 2026-12-03 with `configs/supermemory-instant-openrouter.json`: all 13,539 history messages ingested, then the 600 tests.
+
+| Run | What differs | Passed | Morgan | Alex | Riley |
+| --- | --- | --- | --- | --- | --- |
+| Reported | | 498 of 600 | 175 | 166 | 157 |
+| Retest, full profile | `profile_max_chars` 40000 | 497 of 600 | 168 | 159 | 170 |
+| Retest, reference date off | `reference_date: false` | 497 of 600 | 172 | 159 | 166 |
+
+- The two retests ask the same 600 tests again on the reported run's frozen memory (`retest`, under [Running](#running)), changing one recall setting each. Between any two of the three passes, 34 to 40 tests go from passing to failing and as many the other way, so a one-test difference is inside run-to-run variation. Ingestion-time recall in all three is the reported run's, reference date included; its effect at ingestion was not measured.
+- Differences from `supermemory-instant.json`: the agent's model is the same `gpt-5.6-luna`, reached through OpenRouter (`openai/gpt-5.6-luna`), and the judge's `gpt-5.6-sol` likewise (`openai/gpt-5.6-sol`), because the run had no OpenAI or Azure key; `reference_date` is on; the namespace prefix is `smevals-dolphinbench`.
+- The published comparison rows (DolphinBench's `results/`) ran under Hermes. This run did not, so the agent differs as well as the memory.
+- Cost: the run's own cost files total $64.16 (agent $42.21, memory $21.95). They price tokens written to the prompt cache as plain input, because the config has no `cache_write` price. At DolphinBench's price table for `gpt-5.6-luna` ($0.25 per 1M written to cache) the agent's 31,990 model responses come to $49.24, and the total to $71.18, which is the figure Supermemory publishes. The judge's calls are in neither.
+- Code: the run recorded the sha256 of the four driver files that decide results, and they are the files of the commit "the harness as it ran the full benchmark" in this repository's history: `mb_agent.py` `b21e4e60…`, `mb_harness.py` `471292c8…`, `mb_judge.py` `c107ab46…`, `mb_memory.py` `a5aff4b4…`. Later commits changed those files without changing what is ingested, shown to the agent, searched or graded: model and status calls cut off mid-response are retried, cache writes can be priced, a namespace name over 100 characters is refused instead of cut, a document whose memory formation fails stops the freeze, and unused code is gone. A run made with the current files therefore records different hashes.
+- This run cannot be packaged for DolphinBench's leaderboard as it stands: the packager requires the judge model to be recorded as `gpt-5.6-sol`, and a run graded through a router records `openai/gpt-5.6-sol`. Grade on Azure or OpenAI to submit.
 
 ## Hermes with the Supermemory plugin
 
@@ -55,7 +76,7 @@ The configs use `gpt-5.6-luna` on OpenAI at its list price. For another model, s
   - `entity_context`: `memory.settings.supportingContext` with the persona's name filled in; the plugin sends it as `supportingContext` with every write (at most 1500 characters).
   - `memory.plugin_settings`, by `supermemory.json` key: `dreaming: "instant"`, `max_recall_results: 20`, `search_mode: "hybrid"`. The plugin recalls the full markdown profile plus those results before every turn (no section exclusion, caps or threshold).
   - `base_url` is not set: the plugin reaches the proxy through `SUPERMEMORY_BASE_URL`.
-- The plugin stores each conversation as one document under its own id, `hermes_<Hermes session id>`, dated when it is written; with one-turn sessions that is one document per history message. Notes from `supermemory_store` and mirrored built-in memory writes are separate documents with ids Supermemory assigns; `supermemory_forget` forgets memories. Freeze lists the namespace, checks that every document the proxy saw stored is there, and waits for all of them; `reconcile` deletes what an interrupted message's attempts stored (from the proxy's on-disk journal, plus anything created in the namespace since it started that no other message stored) and puts back the built-in memory and app state saved before it.
+- The plugin stores each conversation as one document under its own id, `hermes_<Hermes session id>`; with one-turn sessions that is one document per history message. The plugin sends no date, so during ingestion the proxy adds the message's own timestamp as the document's `date`. Notes from `supermemory_store` and mirrored built-in memory writes are separate documents with ids Supermemory assigns; `supermemory_forget` forgets memories. Freeze lists the namespace, checks that every document the proxy saw stored is there, and waits for all of them; `reconcile` deletes what an interrupted message's attempts stored (from the proxy's on-disk journal, plus anything created in the namespace since it started that no other message stored) and puts back the built-in memory and app state saved before it.
 - The container never holds the Supermemory key. A local proxy gives each interaction its own token, swaps in the real key, and pins the persona's namespace and the phase: during ingestion the plugin may store documents, forget memories, search, read the profile and open a document; during tests only the reads pass. The plugin has no read-only mode, so in tests its automatic capture gets 405, which it logs without failing the turn. DolphinBench's driver requires test sessions to offer no memory write tools, so under DolphinBench's read-only flag the shim leaves `supermemory_store`/`supermemory_forget` (and their kebab-case aliases) out of the offered tools, as DolphinBench's evaluation build does for its bundled provider. Only the request's content headers are forwarded. A conversation counts as captured only when the proxy saw Supermemory accept its document.
 - A small shim inside the container (`mb_hermes_shim.py`) covers three things the driver contract needs and the plugin doesn't do: Hermes appends recalled memory to the user message, while the contract has the dated request as the only, unchanged user message, so the shim puts the same recalled block in Hermes' system prompt instead (the recorded trace is exactly what the model was sent); it hides the write tools in tests (above); and it writes DolphinBench's seed receipt, one per history message, when it sees the plugin's write of that conversation's document accepted (it wraps the plugin client's write call from outside; the plugin is not changed). The adapter checks each receipt against the proxy.
 - Recording: each conversation is exported with DolphinBench's append-only rollout and its checks. One case is handled: on the Responses API, Hermes' post-response hook can record a reply without the text the model wrote alongside its tool calls, while the next request sends that text back to the model; the recorded reply takes it from there, so the transcript matches what the model wrote and saw. Tool calls, results and app state are never changed, and any other context change fails the export.
@@ -78,9 +99,11 @@ bun run src/index.ts dolphinbench pilot dolphinbench/configs/hermes-supermemory.
   --persona all --window 300 --grade --confirm-paid-calls
 ```
 
-Environment: `OPENAI_API_KEY`, `SUPERMEMORY_API_KEY`, `DOLPHINBENCH_AGENT_IMAGE`, and the judge variables above. Hermes run files live in the run's `output/hermes/` (profiles, attempt journals, proxy journals, traces, logs, seed receipts, rollback snapshots). `status` also reports memory failures the plugin logged (recall, capture, tools), requests the proxy refused, and Hermes' auxiliary model calls.
+Environment: `OPENAI_API_KEY`, `SUPERMEMORY_API_KEY`, `DOLPHINBENCH_AGENT_IMAGE`, and the judge variables under [Running](#running). Hermes run files live in the run's `output/hermes/` (profiles, attempt journals, proxy journals, traces, logs, seed receipts, rollback snapshots). `status` also reports memory failures the plugin logged (recall, capture, tools), requests the proxy refused, and Hermes' auxiliary model calls.
 
 ## Requirements
+
+[`uv`](https://docs.astral.sh/uv/) and `git` (used by `setup`), and Docker for the Hermes configs only. `bun` is needed only for the `bun run src/index.ts dolphinbench` form of the commands.
 
 `setup` builds DolphinBench's Python environment (`data/dolphinbench/.venv`, Python 3.12) from the pinned release's `requirements.txt` plus the driver's own dependency:
 
@@ -92,7 +115,7 @@ To add it to an existing environment: `uv pip install --python data/dolphinbench
 
 ## Running
 
-All stages go through `bun run src/index.ts dolphinbench <stage>` (or `python dolphinbench/mb_run.py <stage>`).
+All stages go through `bun run src/index.ts dolphinbench <stage>`, or `data/dolphinbench/.venv/bin/python dolphinbench/mb_run.py <stage>` (the environment `setup` builds). `DOLPHINBENCH_ROOT` points the driver at an existing DolphinBench checkout instead of `data/dolphinbench/release`.
 
 ```bash
 bun run src/index.ts dolphinbench setup                       # clone DolphinBench @81cb6f84, build its Python env
@@ -106,11 +129,22 @@ bun run src/index.ts dolphinbench ingest sm-instant-1 --confirm-paid-calls
 bun run src/index.ts dolphinbench evaluate sm-instant-1 --confirm-paid-calls --workers 8
 bun run src/index.ts dolphinbench package sm-instant-1                 # submission ZIP
 bun run src/index.ts dolphinbench status sm-instant-1                  # progress, cost, recall and error health
+
+# the 600 tests again on sm-instant-1's frozen memory, under another config's recall settings
+bun run src/index.ts dolphinbench retest sm-instant-1 path/to/other-recall.json --name sm-instant-1-b --confirm-paid-calls
 ```
 
-Environment: `SUPERMEMORY_API_KEY` and the agent key named in the config (`api_key_env`). Grading uses DolphinBench's judge (`gpt-5.6-sol`, medium): on Azure when `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_API_KEY` are set, otherwise the same request goes to OpenAI with `OPENAI_API_KEY`.
+`retest` ingests nothing and leaves the source run untouched. Its config may differ from the source run's only in `memory.recall` and `memory.reference_date`; anything else is refused, since what is in memory was decided by the source run's ingestion. It writes the difference to `retest.json` in the new run folder.
+
+Environment: `SUPERMEMORY_API_KEY` and the agent key named in the config (`api_key_env`). Grading uses DolphinBench's judge (`gpt-5.6-sol`, medium):
+
+- on Azure, as in DolphinBench, when `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY` are set;
+- otherwise the same request goes to OpenAI with `OPENAI_API_KEY`;
+- or to an OpenAI-compatible router: `MB_JUDGE_BASE_URL` (for example `https://openrouter.ai/api/v1`), `MB_JUDGE_KEY_ENV` (the name of the variable holding that router's key) and `MB_JUDGE_MODEL_PREFIX` (for example `openai/`). The run records which route it used (`judge_transport`), and a router-graded run cannot be packaged for the leaderboard (see the reported run above).
 
 Runs live in `data/dolphinbench/runs/<name>/` (`run.yaml`, `provenance.json`, `output/`). Stages resume where they stopped. Completed interactions and grades are never repeated. An interaction interrupted mid-flight leaves a `.inflight` marker that DolphinBench won't resume past; `reconcile RUN` clears it (and deletes a partial ingestion capture) so the next resume reruns it.
+
+Use a new run name for every run. A run's namespaces are named after it, and ingestion does not check that they are empty, so a name used before (or a pilot and a run that share one) would add to the earlier run's documents.
 
 `--sequential` uses DolphinBench's own one-at-a-time loop instead of parallel personas and tests. Both write the same evidence files.
 
@@ -123,4 +157,8 @@ Runs live in `data/dolphinbench/runs/<name>/` (`run.yaml`, `provenance.json`, `o
 - Tests: 600 agent conversations, usually a few model calls and tool calls each.
 - Grading: roughly 1–3 judge calls per test.
 
-Every model response and memory call is written to `output/memorybench/ledger/` as it happens, so `status` reports the cost so far at any point.
+Memory calls are written to `output/memorybench/ledger/` as they happen, and a conversation's model usage when it finishes, so `status` reports the cost so far at any point. A conversation that was interrupted and rerun has its memory calls counted both times and its model calls only for the attempt that finished.
+
+## What the driver relies on
+
+The driver calls into DolphinBench's runner at the pinned commit, including names that are private to it (`Runner._execute`, `Runner._grade`, `llm_judge._call_azure`, `llm_judge._urlopen_json`), to run personas and tests in parallel and to send the judge's request to OpenAI. It is tied to that commit; `setup` checks it out, and a newer DolphinBench may need changes here.

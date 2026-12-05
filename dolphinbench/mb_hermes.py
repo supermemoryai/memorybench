@@ -31,9 +31,9 @@ apps, grader and evidence as mb_harness; the agent is Hermes instead of memorybe
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
-import copy
 import json
 import os
 import re
@@ -50,19 +50,17 @@ from contextlib import closing
 from pathlib import Path
 
 import yaml
-
 from graders.mechanical import load_tool_calls
 from harness import hermes_driver
 from harness.adapter import InteractionRecord
 from harness.adapters.hermes import copy_profile, tree_identity
 from harness.adapters.hermes_profile import _load_personas, _profile_config, toolsets_for
 from harness.durable_json import save_json
-from harness.submission import token_counts
 from harness.submission_capture import _plain
 from reference.execution import hermes_agent
 from reference.execution.agent_container import AgentContainer, AppBridge, AppConnection, extract_files
 
-from mb_harness import PERSONA_NAMES, Ledger
+from mb_harness import NAMESPACE_MAX, PERSONA_NAMES, Ledger, memory_cost_usd, usage_cost_usd
 from mb_judge import judge_transport
 from mb_memory import SUPERMEMORY_PRICES, Supermemory, count_tokens
 from mb_proxy import SupermemoryProxy
@@ -180,7 +178,7 @@ class TcpAppConnection(socketserver.BaseRequestHandler):
 
 
 class ShimAgentContainer(AgentContainer):
-    """DolphinBench's agent container, starting Hermes through mb_hermes_shim (recall placement only)."""
+    """DolphinBench's agent container, starting Hermes through mb_hermes_shim (see that module for what it does)."""
 
     host = None
 
@@ -224,9 +222,11 @@ class ShimAgentContainer(AgentContainer):
             for name, value in self.environment.items():
                 if not name or "=" in name or "\x00" in name + value:
                     raise ValueError("Invalid agent environment entry")
-                args += ["--env", f"{name}={value}"]
+                # By name only: docker reads the value from its own environment, so a key is never on a command
+                # line (visible in `ps`, and quoted in the error if `docker create` fails)
+                args += ["--env", name]
             args += ["--entrypoint", self.command[0], self.image, *self.command[1:]]
-            subprocess.run(args, check=True, capture_output=True, text=True)
+            subprocess.run(args, check=True, capture_output=True, text=True, env={**os.environ, **self.environment})
             created = True
             subprocess.run(["docker", "--context", "default", "cp", str(self.payload) + "/.", self.name + ":/payload"],
                            check=True, capture_output=True)
@@ -556,7 +556,10 @@ class HermesSupermemoryHarness:
         """<prefix>-<run>-<persona> in the plugin's container tag form (non-alphanumerics -> "_"), so the plugin's
         container_tag and the controller's namespace are the same string."""
         prefix = self.memory_config.get("namespace_prefix", "dolphinbench-hermes")
-        tag = plugin_tag(f"{prefix}-{self.run_name}-{persona}")[:100].strip("_")
+        tag = plugin_tag(f"{prefix}-{self.run_name}-{persona}")
+        if len(tag) > NAMESPACE_MAX:  # cutting it would drop the persona and merge the three histories
+            raise ValueError(f"namespace {tag!r} is longer than {NAMESPACE_MAX} characters; "
+                             "shorten memory.namespace_prefix or the run name")
         if not tag or plugin_tag(tag) != tag:
             raise ValueError(f"Cannot form a container tag for {persona}")
         return tag
@@ -834,7 +837,7 @@ class HermesSupermemoryHarness:
                                                        "error": event["error"]})
                     continue
                 usage = (event.get("assistant") or {}).get("usage")
-                self.ledger._append(phase, persona, {"t": "agent", "id": item, "attempt": number,
+                self.ledger.event(persona, phase, {"t": "agent", "id": item, "attempt": number,
                                                      "model": event["settings"].get("model"), "usage": usage})
                 traced[path.stem] = traced.get(path.stem, 0) + 1
             target = archive / f"{item}-a{number:02d}-{path.name}"
@@ -846,7 +849,7 @@ class HermesSupermemoryHarness:
             if row["session_id"] in sessions_before:
                 continue
             if row["task"]:
-                self.ledger._append(phase, persona, {"t": "agent_aux", "id": item, "attempt": number, **row})
+                self.ledger.event(persona, phase, {"t": "agent_aux", "id": item, "attempt": number, **row})
             elif row["calls"] != traced.get(row["session_id"], 0):
                 self.ledger.event(persona, phase, {"t": "usage_mismatch", "id": item, "attempt": number,
                                                    "session_id": row["session_id"], "state_db_calls": row["calls"],
@@ -863,7 +866,7 @@ class HermesSupermemoryHarness:
             shutil.move(logs, kept)
         for event in events:
             record = {"t": "proxy", "id": item, "attempt": number, **event}
-            self.ledger._append(phase, persona, record)
+            self.ledger.event(persona, phase, record)
             status, route = event.get("status") or 0, event.get("route")
             if status == 405 or route is None:
                 self.ledger.event(persona, phase, {"t": "proxy_denied", "id": item, "method": event["method"],
@@ -876,7 +879,7 @@ class HermesSupermemoryHarness:
                 self.ledger.memory(persona, phase, "memory_tokens", event.get("tokens", 0))
                 if event.get("dreaming") == "instant":
                     self.ledger.memory(persona, phase, "operation")
-                self.ledger._append("ingestion", persona, {"t": "capture", "id": item, "attempt": number,
+                self.ledger.event(persona, "ingestion", {"t": "capture", "id": item, "attempt": number,
                                                            "doc_id": event.get("stored_id") or event.get("doc_id")})
             elif status < 300 and route == "forget":
                 self.ledger.event(persona, phase, {"t": "forget", "id": item, "attempt": number,
@@ -1069,22 +1072,13 @@ class HermesSupermemoryHarness:
                 continue
             if record.get("model") not in (None, self.agent["model"]):
                 raise ValueError(f"Usage from an unpriced model: {record.get('model')}")
-            tokens = token_counts(record["usage"])  # every response's API-reported usage, retries included
-            agent_usd += ((tokens["input_tokens"] + tokens["cache_creation_input_tokens"]) * prices["input"]
-                          + tokens["cache_read_input_tokens"] * prices["cached_input"]
-                          + tokens["output_tokens"] * prices["output"]) / 1e6
+            # every response's API-reported usage, retries included
+            agent_usd += usage_cost_usd(record["usage"], prices)
         return round(agent_usd + self.memory_cost(phase), 6)
 
     def memory_cost(self, phase):
         """Every write and search the proxy forwarded, retried and rolled-back attempts included."""
-        totals = {}
-        for record in self.ledger.records(phase):
-            if record["t"] == "memory":
-                totals[record["op"]] = totals.get(record["op"], 0) + record["n"]
-        p = SUPERMEMORY_PRICES
-        return (totals.get("memory_tokens", 0) / 1000 * p["memory_per_1k_tokens"]
-                + totals.get("search", 0) / 1000 * p["search_per_1k_queries"]
-                + totals.get("operation", 0) / 1000 * p["operation_per_1k"])
+        return memory_cost_usd(self.ledger.records(phase))
 
     # ---- reconcile (mb_run reconcile) ----
 

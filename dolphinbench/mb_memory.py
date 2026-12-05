@@ -4,6 +4,7 @@ and none."""
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import random
 import threading
@@ -12,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 
 # Public list prices (supermemory.ai/pricing, 2026-10-11)
 SUPERMEMORY_PRICES = {
@@ -130,8 +132,10 @@ class Supermemory:
             return None, str(error.__cause__ or error), None
         if isinstance(error, urllib.error.HTTPError):  # plain HTTP (_dreaming_status)
             return error.code, error.read().decode(errors="replace"), error.headers.get("retry-after")
-        if isinstance(error, (urllib.error.URLError, TimeoutError)):
-            return None, str(error), None
+        # Plain HTTP that never produced a whole response: refused, timed out, closed part-way, or cut-off JSON
+        if isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException,
+                              json.JSONDecodeError)):
+            return None, f"{type(error).__name__}: {error}", None
         return None
 
     def _markdown(self, send):
@@ -215,14 +219,12 @@ class Supermemory:
             self.ledger.memory(self.persona, self.phase, "operation")
         return result.get("results") or []
 
-    def profile(self, markdown=False):
-        if markdown:
-            return self._call("POST", self._ns("/profile"), lambda: self._markdown(
-                lambda: self._client.with_raw_response.profile(self._namespace,
-                                                               extra_headers={"Accept": "text/markdown"})),
-                op="search")
-        return _as_dict(self._call("POST", self._ns("/profile"), lambda: self._client.profile(self._namespace),
-                                   op="search")).get("profile") or {}
+    def profile(self):
+        """The profile as Supermemory renders it in markdown, sections and all."""
+        return self._call("POST", self._ns("/profile"), lambda: self._markdown(
+            lambda: self._client.with_raw_response.profile(self._namespace,
+                                                           extra_headers={"Accept": "text/markdown"})),
+            op="search")
 
     def read_document(self, doc_id, offset=0, length=8000):
         doc = _as_dict(self._call("GET", self._ns(f"/document/{_quote(doc_id)}"), lambda: self._client.documents.get(
@@ -277,7 +279,7 @@ class Supermemory:
             limit = max(1, min(int(limit), 20)) if isinstance(limit, (int, float)) else None
             return format_results(self.search(str(arguments.get("query", "")), limit=limit))
         if name == "supermemory_profile":
-            return self.profile(markdown=True)
+            return self.profile()
         if name == "supermemory_read_document":
             offset = arguments.get("offset")
             offset = int(offset) if isinstance(offset, (int, float)) and offset >= 0 else 0
@@ -290,7 +292,7 @@ class Supermemory:
             return None, None
         parts, profile_items = [], 0
         if self.recall_settings.get("profile", True):
-            profile = profile_sections(self.profile(markdown=True), self.recall_settings.get("profile_exclude", []),
+            profile = profile_sections(self.profile(), self.recall_settings.get("profile_exclude", []),
                                        self.recall_settings.get("profile_max_chars"),
                                        self.recall_settings.get("profile_max_items"))
             profile_items = sum(1 for line in profile.splitlines() if line.startswith("- "))
@@ -317,7 +319,8 @@ class Supermemory:
         while True:
             result = _as_dict(self._call(
                 "POST", self._ns(f"/list/{kind}?page={page}&limit=100&sort=createdAt&order={order}"),
-                lambda: self._client.list(self._namespace, kind, page=page, limit=100, sort="createdAt", order=order)))
+                lambda page=page: self._client.list(self._namespace, kind, page=page, limit=100, sort="createdAt",
+                                                    order=order)))
             batch = result.get(kind) or []
             items.extend(batch)
             if len(batch) < 100 or (until and any(until(item) for item in batch)):  # 100: the API's page size limit
@@ -362,6 +365,9 @@ class Supermemory:
             chunked = [i for i in pending if status[i] == "done"]
             with ThreadPoolExecutor(workers) as pool:
                 dreaming = dict(zip(chunked, pool.map(self._dreaming_status, chunked)))
+            failed = [i for i, s in dreaming.items() if s == "failed"]
+            if failed:
+                raise RuntimeError(f"{len(failed)} documents failed memory formation in {self.namespace}: {failed[:5]}")
             pending -= {i for i, s in dreaming.items() if s in (None, "done")}
             if progress:
                 progress(len(doc_ids) - len(pending), len(doc_ids))
@@ -408,17 +414,17 @@ REFERENCE_DATE_HEADER = "x-supermemory-reference-date"
 
 
 def reference_date(value):
-    """A conversation's date as the header takes it (UTC, to the second). A date with no zone is read as UTC."""
-    from datetime import datetime, timezone
+    """A conversation's date as the header takes it: the same instant in UTC, to the second. A date with no zone is
+    read as UTC, so a test dated "2028-01-01" sends 2028-01-01T00:00:00Z. A history message sent in the evening west
+    of UTC sends an instant that falls on the next UTC day."""
     when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        when = when.replace(tzinfo=UTC)
+    return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _epoch(value):
     """An ISO 8601 timestamp (as the API sends createdAt) in epoch seconds, or None."""
-    from datetime import datetime
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -473,17 +479,9 @@ def profile_sections(markdown, exclude=(), max_chars=None, max_items=None):
         kept.append(line)
     text = "\n".join(kept).strip()
     if max_chars and len(text) > max_chars:
-        text = text[:text.rfind("\n", 0, max_chars)] + "\n- …"
+        cut = text.rfind("\n", 0, max_chars)
+        text = text[:cut if cut > 0 else max_chars] + "\n- …"
     return text
-
-
-def format_profile(profile):
-    lines = []
-    for section in ("static", "dynamic"):
-        for item in profile.get(section) or []:
-            if item.get("memory"):
-                lines.append(f"- {item['memory']}")
-    return "\n".join(lines)
 
 
 def format_results(results, cap=None):

@@ -5,12 +5,19 @@ gpt-5.6 models on OpenAI only accept reasoning effort together with function too
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import os
 import random
 import time
 import urllib.error
 import urllib.request
+
+# A request that never produced a whole response: the connection failed, timed out, was closed part-way through the
+# body (http.client.IncompleteRead, RemoteDisconnected) or returned a body cut off before its JSON ended. Retried like
+# a 5xx; none of them says anything about the answer.
+TRANSPORT_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException,
+                    json.JSONDecodeError)
 
 USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens", "prompt_tokens_details",
               "completion_tokens_details", "input_tokens", "output_tokens", "input_tokens_details",
@@ -117,7 +124,7 @@ class ChatModel:
                     time.sleep(max(float(asked or 0), min(2 ** attempt, 60)) + random.random())
                     continue
                 raise RuntimeError(f"model call failed ({error.code}): {text}") from None
-            except (urllib.error.URLError, TimeoutError) as error:
+            except TRANSPORT_ERRORS as error:
                 attempts.append({"error": type(error).__name__, "detail": str(error)[:300], "attempt": attempt + 1})
                 if attempt < 7:
                     time.sleep(min(2 ** attempt, 60))

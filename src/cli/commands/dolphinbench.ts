@@ -8,5 +8,8 @@ export async function dolphinbenchCommand(args: string[]): Promise<void> {
   const venvPython = join(root, "data/dolphinbench/.venv/bin/python")
   const python = existsSync(venvPython) ? venvPython : "python3"
   const result = spawnSync(python, [join(root, "dolphinbench/mb_run.py"), ...args], { stdio: "inherit" })
+  if (result.error) {
+    console.error(`Could not start ${python}: ${result.error.message}`)
+  }
   process.exit(result.status ?? 1)
 }

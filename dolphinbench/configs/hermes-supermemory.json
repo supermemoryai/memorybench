@@ -12,6 +12,7 @@
     "timeout_seconds": 3600,
     "prices_per_1m": {
       "input": 0.2,
+      "cache_write": 0.25,
       "cached_input": 0.02,
       "output": 1.2
     }
