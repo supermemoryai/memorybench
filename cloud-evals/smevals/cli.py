@@ -1,0 +1,99 @@
+"""Command line: smevals fetch | run | verify | report."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+from . import benchmarks, official
+from .pipeline import STAGES, Run, StageError
+from .verify import verify_run
+
+
+def load_config(path: Path, run_id: str | None) -> dict:
+    with open(path, "rb") as f:
+        cfg = tomllib.load(f)
+    if run_id:
+        cfg.setdefault("run", {})["id"] = run_id
+    if not cfg.get("run", {}).get("id"):
+        raise SystemExit("a run id is required: set [run].id or pass --run-id")
+    return cfg
+
+
+def cmd_fetch(args) -> int:
+    for source, path, local in official.fetch_all(args.source):
+        print(f"ok  {source}:{path}  ->  {local}")
+    return 0
+
+
+def cmd_run(args) -> int:
+    cfg = load_config(Path(args.config), args.run_id)
+    run_dir = Path(args.runs_dir) / cfg["run"]["id"]
+    factory = benchmarks.get(cfg["run"]["benchmark"])
+    stages = STAGES if args.stage == "all" else args.stage.split(",")
+    run = Run(run_dir, cfg, factory)
+    try:
+        run.run(stages)
+    except StageError as exc:
+        print(f"STOPPED: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        run.close()
+    scores = run_dir / "scores.json"
+    if "score" in stages and scores.exists():
+        print(json.dumps(json.loads(scores.read_text())["results"], indent=1))
+    return 0
+
+
+def cmd_verify(args) -> int:
+    run_dir = Path(args.run_dir)
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    cfg = manifest["config"]
+    factory = benchmarks.get(manifest["benchmark"])
+    bench = factory(cfg.get("benchmark", {}), Path(cfg["run"].get("data_dir", official.ROOT / "data")))
+    report = verify_run(run_dir, bench.aggregate, getattr(bench, "row_extras", None))
+    for c in report["checks"]:
+        print(("PASS  " if c["ok"] else "FAIL  ") + c["check"] + (f"  [{c['detail']}]" if c["detail"] and not c["ok"] else ""))
+    print(f"\n{'VERIFIED' if report['ok'] else 'NOT VERIFIED'}: {report['n_questions']} questions, "
+          f"{report['ledger_records']} ledger records")
+    return 0 if report["ok"] else 1
+
+
+def cmd_report(args) -> int:
+    from .report import build_report
+
+    run_dir = Path(args.run_dir)
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    cfg = manifest["config"]
+    bench = benchmarks.get(manifest["benchmark"])(cfg.get("benchmark", {}), Path(cfg["run"].get("data_dir", official.ROOT / "data")))
+    print(build_report(run_dir, bench.aggregate, getattr(bench, "row_extras", None)))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="smevals", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    f = sub.add_parser("fetch", help="download pinned datasets and official scripts, verifying sha256")
+    f.add_argument("--source", help="only this entry of third_party/PINS.toml")
+    f.set_defaults(fn=cmd_fetch)
+    r = sub.add_parser("run", help="run pipeline stages for one benchmark")
+    r.add_argument("-c", "--config", required=True)
+    r.add_argument("-r", "--run-id")
+    r.add_argument("--runs-dir", default=str(official.ROOT / "runs"))
+    r.add_argument("--stage", default="all", help=f"'all' or a comma list of: {', '.join(STAGES)}")
+    r.set_defaults(fn=cmd_run)
+    v = sub.add_parser("verify", help="independently re-check a finished run directory")
+    v.add_argument("run_dir")
+    v.set_defaults(fn=cmd_verify)
+    h = sub.add_parser("report", help="write a browsable HTML report (index + one page per question) into the run directory")
+    h.add_argument("run_dir")
+    h.set_defaults(fn=cmd_report)
+    args = p.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

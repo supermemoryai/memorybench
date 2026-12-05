@@ -1,0 +1,71 @@
+# FULL RUN. BEAM, 500K tier, 35 conversations, 700 questions Same answers as final1-beam500k-sonnet, judged again by gpt-6-luna.
+# Settings were fixed on dev data before this run.
+[run]
+benchmark = "beam"
+namespace_prefix = "smevals"
+answers_from = "final1-beam500k-sonnet"
+# no conversation of this tier was looked at before this run
+
+[benchmark]
+judge_model_override = "gpt-6-luna"
+tier = "500K"
+max_doc_bytes = 20000
+
+[supermemory]
+base_url = "https://api.supermemory.ai"
+api_key_env = "SUPERMEMORY_API_KEY"
+# Requests per minute for this process (documents, status checks, searches). Every process running at
+# the same time shares the account's limit of 500 a minute.
+rpm = 80
+reference_date = "question"
+reference_date_rationale = """Benchmark histories are dated 2022-2024. Without a reference date, search reads \
+date phrases in a question ("last week", "in April") against the real current date, which no deployed \
+application would experience: an application asks at the time of the conversation."""
+
+[transport]
+max_attempts = 12                        # per request, with backoff capped at 60 s: about 6 minutes of patience
+
+[ingest]
+# Sessions go in one at a time per namespace: each is fully processed before the next is sent, as in an
+# application, where sessions arrive hours or days apart. Posting them back to back lets Supermemory process
+# them side by side, and a later session can then be recorded as the older version of a fact.
+concurrency = 35                         # namespaces in parallel
+max_in_flight = 1
+wait_first_poll_seconds = 45
+wait_poll_seconds = 15
+wait_timeout_minutes = 120
+stuck_minutes = 15                       # not started after this long: delete it and post it again
+poll_seconds = 30
+timeout_minutes = 720
+max_reposts = 3                          # a document Supermemory reports as failed is posted again, unchanged
+[ingest.body]
+dreaming = "instant"
+
+[search]
+searchMode = "hybrid"
+limit = 30
+include = { related = true }           # memories Supermemory linked to each result
+
+[context]
+order = "rank"
+
+[answer]
+concurrency = 16
+
+# OpenAI models are reached through OpenRouter because no funded OpenAI key was available. Declared as a deviation.
+[providers.openai]
+type = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+model_prefix = "openai/"
+
+[providers.anthropic]
+type = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[judge]
+provider = "openai"
+concurrency = 32
+override_rationale = """The official judge models are scheduled for retirement, after which an \
+official-judge score cannot be reproduced. This run re-judges the same answers with gpt-6-luna, a current \
+OpenAI model, using the unchanged official judge prompt and call parameters."""

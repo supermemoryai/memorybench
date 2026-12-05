@@ -1,0 +1,26 @@
+{
+	// Runs the benchmark harness in a container so that a run does not depend on anyone's laptop.
+	// The Worker checks the caller's token, stores run output in R2 and wakes the container while a run is active.
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "smevals-runner",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-01",
+	"observability": { "enabled": true },
+	"containers": [
+		{
+			"class_name": "Runner",
+			"image": "../../Dockerfile",
+			"image_build_context": "../..",
+			// 2 vCPU, 8 GiB memory, 16 GB disk. The harness is network-bound; memory is for loading the datasets.
+			"instance_type": "standard-3",
+			"max_instances": 1
+		}
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "RUNNER", "class_name": "Runner" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Runner"] }],
+	"r2_buckets": [{ "binding": "BUCKET", "bucket_name": "smevals-runs" }],
+	// Every minute: if a run is in progress, touch the container so it stays up, or comes back after a restart.
+	"triggers": { "crons": ["* * * * *"] }
+}

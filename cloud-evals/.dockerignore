@@ -1,0 +1,10 @@
+.git
+.venv
+.env
+.env.*
+.pytest_cache
+**/__pycache__
+runs
+data
+tests
+deploy/cloudflare

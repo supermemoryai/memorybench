@@ -1,0 +1,60 @@
+# ATM-Bench, full question set (1,013). Protocol: docs/protocol/atm_bench.md
+
+[run]
+benchmark = "atm_bench"
+namespace_prefix = "smevals"
+# Questions used for a development check before settings were frozen.
+# The full result is also reported with them left out.
+dev_question_ids = ["3227e8e2-7397-4bbb-958e-13656a7af1e9", "be575c4e-121f-4df7-b613-2eff5390b8cb", "5cbc8901-703d-43a0-a23b-81da625f6b1b", "ffb30df6-4265-44db-8bf4-edc6e3745445", "97b3e836-aea4-4fcf-8b3e-994f0722bb10", "ba0dde2d-6e3a-4796-bb7d-b05d4ad18bbd", "2ad6b62b-74ac-4e05-abe2-daa2216e40ce", "bb7ebe7b-bb3c-4a7d-b4d0-2e46bfaf7e2e", "f9d6c854-b7fb-432f-83e4-ec39a99a5c7b", "a7b2b5fb-c1a9-4ca8-9f3c-f7abb422dd00", "598860c8-6030-432d-9050-51a78ba79a18", "5c8a09f7-5a37-4614-850e-28444f2bd224", "bebd7035-738b-4217-83f9-16665dd478d6", "8c3e6a56-2dda-4650-a408-b3ef7e4567b7", "3d413f9f-690e-4676-ac45-ad31b2d21d88", "0f49a8fe-59a7-4c8b-abf0-cb3ee6671db4", "4d0ff63b-8cb2-4df5-a274-2cb42da9cd1c", "f16ec35f-8216-4b1e-9902-d53696d627ed", "7991e29f-f957-475b-a393-4af2f2234501", "2995e608-1a8a-41ec-8d60-1ed4e2fbc381", "14b05052-2841-4bd3-b6e9-0e2c7e475c41", "68ba2c2f-6441-4e13-90e2-92834230c5e0", "473a0fa7-3ffb-49e5-ae2d-ac8738e7874c", "0f1356f4-ca66-4f72-8315-5a68529f47e6", "7da82219-800f-4648-b562-1e8bdc393fe2", "594aeb98-44ae-4ac9-97a2-e6ee64a48861", "71f6ac4e-5534-4315-8d88-4fdf32fc4821", "9b7cf030-733b-41b9-b022-605eeb625af9", "6641ae56-9c5b-4644-ad3d-1dd55f702358", "f9255a21-dee0-4752-99c5-081fa6a76ba8", "ae25652a-780b-47b0-9f82-3851054f9664", "3020b8f5-6fc6-4900-b57e-0d6889d8632c", "fab60a63-d68a-4d55-9fec-c94894c98caf", "318b2ce1-07d0-4996-94f1-b8625e79fcdd", "d9e3e64c-0649-41a4-bbba-c4f50febb8d5", "a80f58aa-fe07-4818-bef1-6032f1686bbb", "04bbdfc8-f1e6-4df6-949d-ea141f985f18", "d9983fef-bdf5-4829-9638-29bd0c79a1c7", "15488f8c-6514-4d42-ad39-d22cb3d17506", "304552d2-952b-4bfa-a3f1-326d5a61ea94", "1defb7d5-aab4-4244-8b3c-971a36376b04", "c2d9d893-99d1-4482-99dc-085b074ea099", "0120cf15-4165-4195-aca8-175773c28585", "cdf39412-b151-45bf-b318-08573fd628d4", "b964ad97-8c8e-4c9d-910e-68166511da4f", "def045f1-23f5-496e-bee9-97bdf78ace83", "abcd9ba4-1978-4c5e-83ed-20ee52d44064", "4ede1703-60c0-4a9f-9733-09664b82f7ae", "23a4e35d-ec2f-479a-b269-46f9ae5fb5bf", "e69ff709-ff26-4762-860a-620e5bc6fb35", "ba3c77e1-a455-447f-b0c8-4053ae7604d7"]
+# id is given on the command line with -r; namespaces are named <prefix>-<benchmark>-<run id>-<unit>
+
+# [run.subset]                           # dev or smoke runs only; marks the run as PARTIAL in every output
+# max_units = 1
+
+[benchmark]
+question_set = "full"                    # "full" | "hard"; the hard set reuses this run's store via [run] ingest_from
+
+[supermemory]
+base_url = "https://api.supermemory.ai"
+api_key_env = "SUPERMEMORY_API_KEY"     # the key is read from the environment and never written to disk
+rpm = 400                                # stays under the documented 500 requests/minute default
+
+[ingest]
+concurrency = 8                          # namespaces in parallel; always one request at a time within a namespace
+poll_seconds = 60
+timeout_minutes = 1440
+# [ingest.body]
+# dreaming = "instant"                   # documented alternative to the default "dynamic"
+
+# Search parameters: documented fields of POST /ns/{namespace}/search only. Identical for every question.
+# These are starting values; they are chosen on the dev subset and then frozen.
+[search]
+searchMode = "hybrid"
+limit = 30
+
+[context]
+order = "rank"
+
+# The answering model. All four benchmarks leave it free. A run refuses to start
+# until `rationale` says why this model was chosen.
+[reader]
+provider = "SET-ME"                      # "openai" or "anthropic" (see [providers])
+model = "SET-ME"
+rationale = ""
+# For Claude models: sampling parameters are rejected, and thinking shares the output budget.
+# drop_params = ["temperature", "max_tokens"]
+# params = { max_tokens = 16000 }
+
+# The judge provider must serve the benchmark's official judge model.
+[judge]
+provider = "openai"
+concurrency = 8
+
+[providers.openai]
+type = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+
+[providers.anthropic]
+type = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"

@@ -1,0 +1,35 @@
+[project]
+name = "smevals"
+version = "0.1.0"
+description = "Protocol-faithful, fully traced memory benchmark runs against the public Supermemory Cloud API"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27",
+    "nltk>=3.9",      # PorterStemmer, required by LoCoMo's official F1 normalisation
+    "scipy>=1.13",    # kendalltau, required by BEAM's official event-ordering metric
+    "numpy>=1.26",
+    "regex>=2024.0",  # imported by LoCoMo's official evaluation.py
+    "tqdm>=4.66",     # imported by LoCoMo's official evaluation_stats.py
+    "json_repair==0.44.1",  # BEAM's official evaluator falls back to it for malformed judge JSON
+    "anthropic>=2.10",  # official SDK, used when a run names a Claude reader
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "requests>=2.31"]  # requests: imported by ATM-Bench's official evaluator
+beam-report = ["pandas", "openpyxl"]   # BEAM's official report script; its parity test is skipped without them
+
+[project.scripts]
+smevals = "smevals.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# Install in place (`pip install -e .`): the package reads third_party/ and writes runs/ beside itself.
+[tool.hatch.build.targets.wheel]
+packages = ["smevals"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
