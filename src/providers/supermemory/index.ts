@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises"
 import type {
   Provider,
   ProviderConfig,
@@ -25,6 +26,8 @@ export interface SupermemorySettings {
   rewriteQuery?: boolean
   include?: { documents?: boolean; related?: boolean }
 }
+
+const INDEXING_TIMEOUT_MS = 10 * 60 * 1000
 
 const SETTING_KEYS: (keyof SupermemorySettings)[] = [
   "supportingContext",
@@ -78,10 +81,16 @@ export class SupermemoryProvider implements Provider {
     )
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal
+  ): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       const res = await fetch(`${this.baseUrl}${path}`, {
         method,
+        signal,
         headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
       })
@@ -94,7 +103,7 @@ export class SupermemoryProvider implements Provider {
           Number(text.match(/"retryAfterSeconds":\s*(\d+)/)?.[1]) ||
           0
         const waitMs = Math.max(asked * 1000, Math.min(1000 * 2 ** attempt, 30000))
-        await new Promise((r) => setTimeout(r, waitMs + Math.random() * 1000))
+        await sleep(waitMs + Math.random() * 1000, undefined, { signal })
         continue
       }
       throw new Error(`Supermemory ${method} ${path} failed (${res.status}): ${text.slice(0, 300)}`)
@@ -151,43 +160,65 @@ export class SupermemoryProvider implements Provider {
 
     onProgress?.({ completedIds: [], failedIds: [], total })
 
-    while (pending.size > 0) {
-      const checks = await Promise.allSettled(
-        Array.from(pending).map(async (id) => {
-          const doc = await this.request<{ system?: { status?: string } }>(
-            "GET",
-            `/ns/${namespace}/document/${encodeURIComponent(id)}`
-          )
-          let status = doc.system?.status || "unknown"
-          if (status === "done") {
-            // v5 "done" covers chunks only; memory extraction status is on the v3 document
-            const v3 = await this.request<{ dreamingStatus?: string }>(
-              "GET",
-              `/v3/documents/${encodeURIComponent(id)}?namespace=${namespace}`
-            )
-            if (v3.dreamingStatus && v3.dreamingStatus !== "done") status = v3.dreamingStatus
-          }
-          return { id, status }
-        })
-      )
+    if (pending.size === 0) return
 
-      for (const check of checks) {
-        if (check.status !== "fulfilled") continue
-        const { id, status } = check.value
-        if (status === "done") {
-          pending.delete(id)
-          completedIds.push(id)
-        } else if (status === "failed" || status === "error") {
-          pending.delete(id)
-          failedIds.push(id)
+    const controller = new AbortController()
+    const { signal } = controller
+    const timeout = setTimeout(() => {
+      controller.abort(
+        new Error(
+          `Supermemory indexing timed out. Pending document IDs: ${[...pending].join(", ")}`
+        )
+      )
+    }, INDEXING_TIMEOUT_MS)
+
+    try {
+      while (pending.size > 0) {
+        const checks = await Promise.all(
+          Array.from(pending).map(async (id) => {
+            const doc = await this.request<{ system?: { status?: string } }>(
+              "GET",
+              `/ns/${namespace}/document/${encodeURIComponent(id)}`,
+              undefined,
+              signal
+            )
+            let status = doc.system?.status || "unknown"
+            if (status === "done") {
+              // v5 "done" covers chunks only; memory extraction status is on the v3 document
+              const v3 = await this.request<{ dreamingStatus?: string }>(
+                "GET",
+                `/v3/documents/${encodeURIComponent(id)}?namespace=${namespace}`,
+                undefined,
+                signal
+              )
+              if (v3.dreamingStatus && v3.dreamingStatus !== "done") status = v3.dreamingStatus
+            }
+            return { id, status }
+          })
+        )
+
+        for (const { id, status } of checks) {
+          if (status === "done") {
+            pending.delete(id)
+            completedIds.push(id)
+          } else if (status === "failed" || status === "error") {
+            pending.delete(id)
+            failedIds.push(id)
+          }
+        }
+
+        onProgress?.({ completedIds: [...completedIds], failedIds: [...failedIds], total })
+        if (pending.size > 0) {
+          await sleep(backoffMs, undefined, { signal })
+          backoffMs = Math.min(backoffMs * 1.2, 10000)
         }
       }
-
-      onProgress?.({ completedIds: [...completedIds], failedIds: [...failedIds], total })
-      if (pending.size > 0) {
-        await new Promise((r) => setTimeout(r, backoffMs))
-        backoffMs = Math.min(backoffMs * 1.2, 10000)
-      }
+    } catch (error) {
+      signal.throwIfAborted()
+      throw error
+    } finally {
+      clearTimeout(timeout)
+      controller.abort()
     }
 
     if (failedIds.length > 0) logger.warn(`${failedIds.length} documents failed indexing`)
