@@ -55,3 +55,23 @@ Example: See `src/providers/zep/prompts.ts`
 | `supermemory` | `supermemory` | Raw JSON sessions |
 | `mem0` | `mem0ai` | v2 API with graph |
 | `zep` | `@getzep/zep-cloud` | Graph-based, custom prompts |
+| `piyapi` | `@piyapi/sdk` | Dated conversation windows, one packed context per question |
+
+### PiyAPI
+
+Set `PIYAPI_API_KEY` (and `PIYAPI_BASE_URL` for a self-hosted server). Each container is one namespace,
+`memorybench_<containerTag>`; `clear()` erases it.
+
+- Ingest: each memory holds two turns and the turn before them, labelled with the session's day and dated with
+  `event_time`; written 100 at a time with `memories.batchCreate`.
+- Search: `ask(question, { returnContextOnly: true, purpose: "agent" })` returns the memory block PiyAPI hands an
+  agent's own model: the memories it picks, dated, oldest first, with no LLM call on PiyAPI's side. `search()` returns
+  that block as one result, so retrieval metrics (Hit@K, MRR) score the whole context as one item.
+- `formatContext` removes the age the API adds to old dates ("4 years before the current date"), which counts from
+  the server's clock rather than the benchmark's question date.
+- Settings (`--provider-config`): `topK` (memories retrieved, 1-50; unset, the benchmark's results per search:
+  30 for LoCoMo, 10 otherwise), `maxTokens` (context ceiling), `source: "retrieve"` (the packed text of
+  `context.retrieve` instead, which has no depth setting and returns less), `mode` (retrieve only), `maxMemoryChars`
+  (default 10000, the free plan's limit).
+- The free plan (1,000 memories and 1,000 searches a month, 30 `/ask` calls an hour) covers a small slice (`-l`);
+  a full run needs a paid key.

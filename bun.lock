@@ -10,6 +10,7 @@
         "@ai-sdk/openai": "^2.0.88",
         "@anthropic-ai/tokenizer": "^0.0.4",
         "@getzep/zep-cloud": "^3.13.0",
+        "@piyapi/sdk": "^1.2.0",
         "ai": "^5.0.115",
         "drizzle-orm": "^0.45.1",
         "js-tiktoken": "^1.0.21",
@@ -75,6 +76,8 @@
     "@npmcli/move-file": ["@npmcli/move-file@1.1.2", "", { "dependencies": { "mkdirp": "^1.0.4", "rimraf": "^3.0.2" } }, "sha512-1SUf/Cg2GzGDyaf15aR9St9TWlb+XvbZXWpDx8YKs7MLzMH/BCeopv+y9vzrzgkfykCGuWOlSu3mZhj2+FQcrg=="],
 
     "@opentelemetry/api": ["@opentelemetry/api@1.9.0", "", {}, "sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg=="],
+
+    "@piyapi/sdk": ["@piyapi/sdk@1.2.0", "", { "peerDependencies": { "typescript": ">=4.7.0" }, "optionalPeers": ["typescript"] }, "sha512-sw5adBSKvsbE+mO+fCoRf8w1QfDyJWSIUxlqALnwQCon91DKTSI0W2FboI/bJJktUhJuwFyYJJioI0tnN8/pXg=="],
 
     "@pkgjs/parseargs": ["@pkgjs/parseargs@0.11.0", "", {}, "sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg=="],
 
