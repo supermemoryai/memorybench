@@ -1,13 +1,19 @@
 /**
  * The ATM-Bench scorers against what the authors' Python functions returned on adversarial inputs
  * (fixtures/atm_scorers.json, recorded by scripts/protocol/atm_scorer_fixtures.py before the Python runner was
- * removed; outputs are stored as digests): gold answers crossed with perturbed predictions, and every character class the ported patterns use,
- * checked code point by code point against Python's `re`.
+ * removed; outputs are stored as digests): gold answers crossed with perturbed predictions, and every character
+ * class the ported patterns use, checked code point by code point against Python's `re`.
+ *
+ * The inputs are made of the dataset's questions and answers, which this repository does not redistribute. They
+ * are stored enciphered with a keystream taken from the pinned question files, so reading them needs the dataset
+ * (`protocol fetch`).
  */
 
 import { describe, expect, test } from "bun:test"
+import { createHash } from "crypto"
 import { readFileSync } from "fs"
 import { join } from "path"
+import { ensure } from "../official"
 import { pyJsonLoads } from "../pycompat"
 import { PyPattern } from "../pyre"
 import * as N from "../../benchmarks/atmbench/normalizer"
@@ -21,22 +27,48 @@ import {
 import { documentId, extractFinalAnswer, statedToday } from "../../benchmarks/atmbench/protocol"
 import { digest, FIXTURES } from "./parity"
 
-/** Rows list their inputs, then one output digest per function, in the order of the header lists */
-interface Fixture {
+/** One row per input, in the order of `inputs`, with one output digest per function of the header lists */
+interface Recorded {
   classes: { pattern: string; ignore_case: boolean; ranges: number[] }[]
   text_functions: string[]
   question_functions: string[]
   pair_functions: string[]
   reference_dates: (string | null)[]
+  /** base64 of the enciphered JSON `{texts, questions}` */
+  inputs: string
+  inputs_sha256: string
   texts: string[][]
   questions: string[][]
   /** [gold text index, prediction text index, question index, ...digests] */
   pairs: (number | string)[][]
 }
 
-const fixture = pyJsonLoads(
+const QUESTION_FILES = ["data/atm-bench/atm-bench.json", "data/atm-bench/atm-bench-hard.json"]
+
+/** The recorded inputs: XOR with SHAKE-256 of the pinned question files, as the generator enciphered them */
+function inputs(recorded: Recorded): { texts: string[]; questions: string[] } {
+  const data = Buffer.from(recorded.inputs, "base64")
+  const seed = createHash("shake256", { outputLength: data.length }).update(
+    "memorybench atm_scorers fixture\0"
+  )
+  for (const path of QUESTION_FILES) seed.update(readFileSync(ensure("atm_data", path)))
+  const stream = seed.digest()
+  const plain = Buffer.from(data.map((byte, i) => byte ^ stream[i]))
+  if (createHash("sha256").update(plain).digest("hex") !== recorded.inputs_sha256)
+    throw new Error("atm_scorers.json was recorded with other question files than the pinned ones")
+  return JSON.parse(plain.toString("utf8"))
+}
+
+const recorded = pyJsonLoads(
   readFileSync(process.env.ATM_SCORERS ?? join(FIXTURES, "atm_scorers.json"), "utf8")
-) as Fixture
+) as Recorded
+const plain = inputs(recorded)
+/** Rows with their input first, then the digests */
+const fixture = {
+  ...recorded,
+  texts: recorded.texts.map((digests, i) => [plain.texts[i], ...digests]),
+  questions: recorded.questions.map((digests, i) => [plain.questions[i], ...digests]),
+}
 
 /** A thrown error as the generator recorded a Python exception */
 function call(fn: () => unknown): unknown {

@@ -8,12 +8,17 @@ phrases the normaliser rewrites. It also records, for each character class the p
 code points Python's `re` matches. Results are stored as digests; src/protocol/tests/atm-scorers.test.ts
 recomputes all of it.
 
+The inputs are made of the dataset's questions and answers, which this repository does not redistribute. They are
+stored enciphered with a keystream taken from the pinned question files, so the fixture can be read only beside
+the dataset (`protocol fetch`).
+
 Usage: PYTHONPATH=src python scripts/protocol/atm_scorer_fixtures.py [--pairs N] [--seed S] [--out PATH]
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import random
@@ -110,6 +115,13 @@ def call(fn, *args) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
+def encipher(data: bytes) -> bytes:
+    """XOR with SHAKE-256 of the pinned question files. The same call deciphers."""
+    seed = b"memorybench atm_scorers fixture\0" + b"".join(
+        A.official.local_path(A.DATA, path).read_bytes() for path in A.QUESTION_FILES.values())
+    return bytes(a ^ b for a, b in zip(data, hashlib.shake_256(seed).digest(len(data))))
+
+
 def perturb(rng: random.Random, text: str, golds: list[str]) -> str:
     for _ in range(rng.randint(0, 4)):
         op = rng.randrange(9)
@@ -189,15 +201,18 @@ def main() -> None:
     text_index = {t: i for i, t in enumerate(text_list)}
     question_index = {t: i for i, t in enumerate(question_list)}
     pair_functions = ["core", *double, "resolve_0", "resolve_1"]
-    # Compact layout: each row lists its inputs, then one digest per function in the order of the header lists
+    inputs = json.dumps({"texts": text_list, "questions": question_list}, ensure_ascii=False).encode("utf-8")
+    # Compact layout: one row per input, in the order of `inputs`, with one digest per function of the header lists
     out = {
         "classes": [{"pattern": p, "ignore_case": bool(f & re.I), "ranges": ranges(p, f)} for p, f in CLASSES],
         "text_functions": list(single),
         "question_functions": QUESTION_FUNCTIONS,
         "pair_functions": pair_functions,
         "reference_dates": [encode(r) for r in refs],
-        "texts": [[t, *[call(fn, t) for fn in single.values()]] for t in text_list],
-        "questions": [[t, *[call(single[name], t) for name in QUESTION_FUNCTIONS]] for t in question_list],
+        "inputs": base64.b64encode(encipher(inputs)).decode("ascii"),
+        "inputs_sha256": hashlib.sha256(inputs).hexdigest(),
+        "texts": [[call(fn, t) for fn in single.values()] for t in text_list],
+        "questions": [[call(single[name], t) for name in QUESTION_FUNCTIONS] for t in question_list],
         "pairs": [[text_index[gold], text_index[pred], question_index[question],
                    call(g["_deterministic_accuracy_core"], gold, pred, question),
                    *[call(fn, gold, pred) for fn in double.values()],
