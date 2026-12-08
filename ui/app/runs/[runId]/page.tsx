@@ -215,12 +215,13 @@ export default function RunDetailPage() {
   const evaluatedQuestions = allQuestions.filter((q) => q.phases.evaluate.status === "completed")
   const failedQuestions = evaluatedQuestions.filter((q) => q.phases.evaluate.label === "incorrect")
   const accuracy =
-    report?.summary?.accuracy ??
-    (evaluatedQuestions.length > 0
-      ? (evaluatedQuestions.reduce((sum, q) => sum + (q.phases.evaluate.score || 0), 0) /
-          evaluatedQuestions.length) *
-        100
-      : 0)
+    report?.summary?.accuracy != null
+      ? report.summary.accuracy * 100
+      : evaluatedQuestions.length > 0
+        ? (evaluatedQuestions.reduce((sum, q) => sum + (q.phases.evaluate.score || 0), 0) /
+            evaluatedQuestions.length) *
+          100
+        : null
 
   // Find error from failed phases
   const runError = (() => {
@@ -346,7 +347,7 @@ export default function RunDetailPage() {
             cards={[
               {
                 label: "accuracy",
-                value: accuracy ? `${accuracy.toFixed(1)}%` : "—",
+                value: accuracy != null ? `${accuracy.toFixed(1)}%` : "—",
                 subtext: report
                   ? `${report.summary.correctCount}/${report.summary.totalQuestions} correct`
                   : undefined,
