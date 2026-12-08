@@ -46,7 +46,8 @@ describe("continuing a run under a protocol", () => {
   test("a reader outage stops the run; continuing it answers what is left, once", async () => {
     const root = mkdtempSync(join(tmpdir(), "resume-"))
     const vt = new VirtualTime(1_800_000_000)
-    const sm = new FakeSupermemory()
+    const refused: [string, number][] = [0, 1, 2].map(() => [`${UNITS[1]}/document$`, 500])
+    const sm = new FakeSupermemory({ failPlan: refused })
     const bench = protocolFactory("longmemeval_s")({})
     const questions = bench.load().questions.filter((q) => UNITS.includes(q.unit))
     const llm = new FlakyLLM(questions[1].text)
@@ -75,12 +76,25 @@ describe("continuing a run under a protocol", () => {
     const dir = join(root, "resumed")
     const ledger = () => [...readLedger(join(dir, "ledger.jsonl"))] as any[]
     const posts = () => ledger().filter((r) => r.purpose === "ingest.add").length
+    const posted = () =>
+      ledger().filter((r) => r.purpose === "ingest.add" && r.response.status === 200).length
     try {
-      // The store alone: ingested, processed and frozen, and no question asked
-      await run(settings(), ["ingest", "indexing"])
+      // The store alone. Supermemory refuses the second container's first document until the transport gives
+      // up, so the run stops with one container ingested and the third not started
+      const outage = await run(settings(), ["ingest", "indexing"]).then(
+        () => null,
+        (exc) => rootCause(exc)
+      )
+      expect(outage?.message).toContain("supermemory/ingest.add failed after 3 attempt(s)")
       const planned = openRun(dir).plan()
       const documents = planned.units.reduce((n: number, u: any) => n + u.docs.length, 0)
-      expect(posts()).toBe(documents)
+      expect(posted()).toBe(planned.units[0].docs.length)
+      expect(openRun(dir).freeze()).toBeNull()
+
+      // Continued: every planned container is ingested, each document once, then processed and frozen
+      await run(settings(), ["ingest", "indexing"])
+      expect(posted()).toBe(documents)
+      expect(posts()).toBe(documents + 3)
       expect(openRun(dir).freeze()).not.toBeNull()
       expect(ledger().some((r) => r.purpose === "search")).toBe(false)
 
@@ -90,7 +104,7 @@ describe("continuing a run under a protocol", () => {
         (exc) => rootCause(exc)
       )
       expect(stopped?.message).toContain("llm/answer failed after 3 attempt(s)")
-      expect(posts()).toBe(documents)
+      expect(posted()).toBe(documents)
       const checkpoint = JSON.parse(await Bun.file(join(dir, "checkpoint.json")).text())
       expect(checkpoint.questions[questions[0].qid].phases.answer.status).toBe("completed")
       expect(checkpoint.questions[questions[1].qid].phases.answer.status).toBe("failed")
@@ -110,7 +124,7 @@ describe("continuing a run under a protocol", () => {
 
       llm.down = false
       await run()
-      expect(posts()).toBe(documents)
+      expect(posted()).toBe(documents)
       const searches = ledger().filter((r) => r.purpose === "search" && r.response.status === 200)
       expect(searches.map((r) => r.tags.qid).sort()).toEqual(questions.map((q) => q.qid).sort())
       const traces = questions.map((q) => openRun(dir).trace(q.qid)!)

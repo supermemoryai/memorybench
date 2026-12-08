@@ -158,28 +158,35 @@ export class Orchestrator {
       logger.info("Created checkpoint (initializing)")
     }
 
+    // A new run under a protocol that cannot be set up (a missing key, a missing pinned file, a store that is
+    // not there) leaves nothing behind: its empty checkpoint would be continued as a run with no questions
+    const abandon = async (exc: unknown): Promise<never> => {
+      if (isNewRun) {
+        await this.checkpointManager.flush(runId)
+        this.checkpointManager.delete(runId)
+      }
+      throw exc
+    }
+
     const benchmark = createBenchmark(benchmarkName)
-    await benchmark.load(given ? { protocol: selectionOf(given) } : undefined)
+    if (given) await benchmark.load({ protocol: selectionOf(given) }).catch(abandon)
+    else await benchmark.load()
     const allQuestions = benchmark.getQuestions()
 
     // The benchmark's protocol form is loaded: because the run has settings, or because it has no other form
     const provider = createProvider(providerName)
     const loaded = benchmark.loaded ?? null
-    const protocol = loaded
-      ? new ProtocolContext(
-          runDir,
+    let protocol: ProtocolContext | null = null
+    try {
+      if (loaded) {
+        const settings =
           given ??
-            commandLineSettings(
-              runId,
-              loaded.hooks.name,
-              answeringModel,
-              options.benchmarkSettings
-            ),
-          loaded,
-          provider,
-          options.runtime
-        )
-      : null
+          commandLineSettings(runId, loaded.hooks.name, answeringModel, options.benchmarkSettings)
+        protocol = new ProtocolContext(runDir, settings, loaded, provider, options.runtime)
+      }
+    } catch (exc) {
+      await abandon(exc)
+    }
 
     if (this.checkpointManager.exists(runId) && !isNewRun) {
       checkpoint = this.checkpointManager.load(runId)!
@@ -187,7 +194,8 @@ export class Orchestrator {
       effectiveLimit = checkpoint.limit
       targetQuestionIds = checkpoint.targetQuestionIds
 
-      if (!targetQuestionIds) {
+      // Under a protocol the plan fixes the questions: a full run continues with all of them, started or not
+      if (!targetQuestionIds && !protocol) {
         const startedQuestions = Object.values(checkpoint.questions)
           .filter((q) => Object.values(q.phases).some((p) => p.status !== "pending"))
           .map((q) => q.questionId)
@@ -280,7 +288,11 @@ export class Orchestrator {
 
       if (protocol) {
         // Fixed before anything is ingested: the plan and the manifest, and the container of every unit
-        protocol.open(targetQuestionIds, true)
+        try {
+          protocol.open(targetQuestionIds, true)
+        } catch (exc) {
+          await abandon(exc)
+        }
         checkpoint.dataSourceRunId = protocol.storeRunId
         checkpoint.judge = String(protocol.cfg.benchmark?.judge_model_override ?? "official")
         checkpoint.answeringModel = protocol.cfg.reader.model

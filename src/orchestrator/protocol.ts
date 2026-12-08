@@ -445,9 +445,7 @@ export class ProtocolContext {
       ours[table]?.base_url === theirs[table]?.base_url &&
       ours.run.namespace_prefix === theirs.run.namespace_prefix
     if (!same)
-      throw new StageError(
-        "ingest_from run used a different Supermemory base URL or namespace prefix"
-      )
+      throw new StageError("ingest_from run used a different provider base URL or namespace prefix")
     return {
       ingest_from: this.ingestFrom,
       frozen_at: freeze.frozen_at,
