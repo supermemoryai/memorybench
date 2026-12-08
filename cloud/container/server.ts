@@ -1,0 +1,402 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs"
+import { join, resolve } from "path"
+import type {
+  ContainerStartPayload,
+  RunProgress,
+  RunRequest,
+  VerificationSummary,
+} from "../src/types.ts"
+import { R2RunSyncClient } from "./r2-sync.ts"
+
+const MAX_LOG_TAIL_LINES = 200
+const DEFAULT_SYNC_INTERVAL_MS = 30_000
+
+const BENCHMARK_PIN_SOURCES: Record<string, string[]> = {
+  locomo: ["locomo", "mem0_locomo_judge", "mem0_locomo_support"],
+  longmemeval: ["longmemeval_code", "longmemeval_data"],
+  beam: ["beam_code", "beam_chats"],
+  atmbench: ["atm_code", "atm_data"],
+}
+
+export function sourcesForBenchmark(benchmark: string): string[] {
+  return BENCHMARK_PIN_SOURCES[benchmark] ?? []
+}
+
+export function buildRunCliArgs(req: RunRequest, runsDir: string): string[] {
+  const args = ["run", "--runs-dir", runsDir, "-r", req.runId]
+  if (req.provider) args.push("-p", req.provider)
+  if (req.config) {
+    args.push("-c", req.config)
+  } else {
+    args.push("-b", req.benchmark)
+    if (req.preset) args.push("--preset", req.preset)
+  }
+  if (req.judge) args.push("-j", req.judge)
+  if (req.answeringModel) args.push("-m", req.answeringModel)
+  if (typeof req.limit === "number") args.push("-l", String(req.limit))
+  if (typeof req.sample === "number") args.push("--sample", String(req.sample))
+  if (req.sampleType) args.push("--sample-type", req.sampleType)
+  if (req.benchmarkConfig) args.push("--benchmark-config", JSON.stringify(req.benchmarkConfig))
+  if (req.providerConfig) args.push("--provider-config", JSON.stringify(req.providerConfig))
+  if (req.fromPhase) args.push("--from-phase", req.fromPhase)
+  if (req.force) args.push("--force")
+  return args
+}
+
+export interface ContainerServerOptions {
+  repoRoot?: string
+  runsDir?: string
+  syncIntervalMs?: number
+  gitSha?: string
+  fetchImpl?: typeof fetch
+  skipDatasetFetch?: boolean
+}
+
+interface SubprocessResult {
+  exitCode: number
+  output: string
+}
+
+export function createContainerApp(options: ContainerServerOptions = {}) {
+  const repoRoot = resolve(options.repoRoot ?? process.cwd())
+  const runsDir = resolve(options.runsDir ?? join(repoRoot, "data", "runs"))
+  const syncIntervalMs = options.syncIntervalMs ?? DEFAULT_SYNC_INTERVAL_MS
+  const gitSha = options.gitSha ?? process.env.MEMORYBENCH_GIT_SHA ?? "dev"
+  const cliEntry = join(repoRoot, "src", "index.ts")
+
+  let activeSecret: string | null = null
+  let activeChild: ReturnType<typeof Bun.spawn> | null = null
+  let activeSync: R2RunSyncClient | null = null
+  let activeRunDir: string | null = null
+  let syncTimer: ReturnType<typeof setInterval> | null = null
+  let activeTask: Promise<void> | null = null
+  let cancelRequested = false
+
+  let progress: RunProgress | null = null
+
+  function appendLog(line: string, logPath?: string): void {
+    const trimmed = line.replace(/\r$/, "")
+    if (!trimmed) return
+    if (progress) {
+      progress.logTail.push(trimmed)
+      if (progress.logTail.length > MAX_LOG_TAIL_LINES) {
+        progress.logTail.splice(0, progress.logTail.length - MAX_LOG_TAIL_LINES)
+      }
+      progress.updatedAt = new Date().toISOString()
+    }
+    if (logPath) {
+      try {
+        appendFileSync(logPath, `${trimmed}\n`, "utf8")
+      } catch {
+        // Ignore transient log write errors during shutdown.
+      }
+    }
+  }
+
+  async function runCliSubprocess(
+    cliArgs: string[],
+    env: Record<string, string | undefined>,
+    logPath?: string,
+    trackActive = false
+  ): Promise<SubprocessResult> {
+    const child = Bun.spawn(["bun", "run", cliEntry, ...cliArgs], {
+      cwd: repoRoot,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    if (trackActive) activeChild = child
+
+    const chunks: string[] = []
+    async function drain(stream: ReadableStream<Uint8Array> | null): Promise<void> {
+      if (!stream) return
+      const reader = stream.getReader()
+      const decoder = new TextDecoder()
+      let buf = ""
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const text = decoder.decode(value, { stream: true })
+        chunks.push(text)
+        buf += text
+        let nl = buf.indexOf("\n")
+        while (nl >= 0) {
+          appendLog(buf.slice(0, nl), logPath)
+          buf = buf.slice(nl + 1)
+          nl = buf.indexOf("\n")
+        }
+      }
+      if (buf.length > 0) appendLog(buf, logPath)
+    }
+
+    await Promise.all([drain(child.stdout), drain(child.stderr)])
+    const exitCode = await child.exited
+    if (trackActive && activeChild === child) activeChild = null
+    return { exitCode, output: chunks.join("") }
+  }
+
+  async function flushSync(): Promise<void> {
+    if (!activeSync || !activeRunDir || !progress) return
+    try {
+      const uploaded = await activeSync.syncRunDir(activeRunDir)
+      progress.syncedFiles += uploaded
+      progress.lastSyncAt = new Date().toISOString()
+      progress.updatedAt = progress.lastSyncAt
+      await activeSync.uploadStatus(progress)
+    } catch (err) {
+      appendLog(`[cloud-sync] warning: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  async function executeRun(payload: ContainerStartPayload): Promise<void> {
+    const { request, callbackOrigin, internalSecret, runtimeEnv } = payload
+    const runDir = join(runsDir, request.runId)
+    const logPath = join(runDir, "runner.log")
+    const sync = new R2RunSyncClient({
+      callbackOrigin,
+      internalSecret,
+      runId: request.runId,
+      fetchImpl: options.fetchImpl,
+    })
+
+    activeSync = sync
+    activeRunDir = runDir
+    cancelRequested = false
+    mkdirSync(runDir, { recursive: true })
+
+    const childEnv: Record<string, string | undefined> = {
+      ...process.env,
+      ...runtimeEnv,
+      MEMORYBENCH_GIT_SHA: request.gitSha ?? gitSha,
+    }
+
+    const now = new Date().toISOString()
+    progress = {
+      runId: request.runId,
+      status: "starting",
+      gitSha: request.gitSha ?? gitSha,
+      startedAt: now,
+      updatedAt: now,
+      syncedFiles: 0,
+      logTail: [],
+    }
+
+    try {
+      if (!request.force) {
+        const restored = await sync.restoreRunDir(runDir)
+        appendLog(`[cloud] restored ${restored} file(s) from R2`, logPath)
+      }
+
+      const pinSources = options.skipDatasetFetch ? [] : sourcesForBenchmark(request.benchmark)
+      if (pinSources.length > 0) {
+        progress.status = "fetching"
+        progress.updatedAt = new Date().toISOString()
+        await sync.uploadStatus(progress)
+        for (const source of pinSources) {
+          if (cancelRequested) break
+          appendLog(`[cloud] ensuring pinned dataset source '${source}'`, logPath)
+          const fetched = await runCliSubprocess(
+            ["protocol", "fetch", "--source", source],
+            childEnv,
+            logPath,
+            true
+          )
+          if (fetched.exitCode !== 0) {
+            throw new Error(`protocol fetch failed for '${source}' (exit ${fetched.exitCode})`)
+          }
+        }
+      }
+
+      if (cancelRequested) {
+        progress.status = "cancelled"
+        progress.finishedAt = new Date().toISOString()
+        await flushSync()
+        return
+      }
+
+      progress.status = "running"
+      progress.updatedAt = new Date().toISOString()
+      await sync.uploadStatus(progress)
+
+      syncTimer = setInterval(() => {
+        void flushSync()
+      }, syncIntervalMs)
+
+      const runArgs = buildRunCliArgs(request, runsDir)
+      appendLog(`[cloud] running: bun run src/index.ts ${runArgs.join(" ")}`, logPath)
+      const result = await runCliSubprocess(runArgs, childEnv, logPath, true)
+      progress.exitCode = result.exitCode
+
+      if (syncTimer) {
+        clearInterval(syncTimer)
+        syncTimer = null
+      }
+
+      if (cancelRequested) {
+        progress.status = "cancelled"
+        progress.finishedAt = new Date().toISOString()
+        await flushSync()
+        return
+      }
+
+      if (result.exitCode !== 0) {
+        progress.status = "failed"
+        progress.error = `memorybench exited with code ${result.exitCode}`
+        progress.finishedAt = new Date().toISOString()
+        await flushSync()
+        return
+      }
+
+      const reportJsonPath = join(runDir, "report.json")
+      if (existsSync(reportJsonPath)) {
+        try {
+          const parsed = JSON.parse(readFileSync(reportJsonPath, "utf8")) as {
+            summary?: Record<string, unknown>
+          }
+          if (parsed.summary) progress.summary = parsed.summary
+        } catch {
+          // Leave summary unset if report.json is partial.
+        }
+      }
+
+      if (existsSync(join(runDir, "manifest.json"))) {
+        progress.status = "verifying"
+        progress.updatedAt = new Date().toISOString()
+        await sync.uploadStatus(progress)
+
+        const verifyRes = await runCliSubprocess(["protocol", "verify", runDir], childEnv, logPath)
+        const auditRes = await runCliSubprocess(["protocol", "audit", runDir], childEnv, logPath)
+        const reportRes = await runCliSubprocess(["protocol", "report", runDir], childEnv, logPath)
+
+        const verification: VerificationSummary = {
+          verifyOk: verifyRes.exitCode === 0,
+          auditOk: auditRes.exitCode === 0,
+          reportGenerated:
+            reportRes.exitCode === 0 && existsSync(join(runDir, "report", "index.html")),
+          verifyOutput: verifyRes.output.trim().slice(-4000),
+          auditOutput: auditRes.output.trim().slice(-4000),
+          reportPath: existsSync(join(runDir, "report", "index.html"))
+            ? "report/index.html"
+            : undefined,
+        }
+        progress.verification = verification
+        writeFileSync(join(runDir, "verification.json"), JSON.stringify(verification, null, 2))
+      }
+
+      progress.status = "completed"
+      progress.finishedAt = new Date().toISOString()
+      progress.updatedAt = progress.finishedAt
+      await flushSync()
+    } catch (err) {
+      if (syncTimer) {
+        clearInterval(syncTimer)
+        syncTimer = null
+      }
+      if (progress) {
+        progress.status = cancelRequested ? "cancelled" : "failed"
+        progress.error = err instanceof Error ? err.message : String(err)
+        progress.finishedAt = new Date().toISOString()
+        progress.updatedAt = progress.finishedAt
+      }
+      await flushSync()
+    } finally {
+      activeTask = null
+    }
+  }
+
+  async function cancel(): Promise<void> {
+    cancelRequested = true
+    if (activeChild) {
+      activeChild.kill("SIGTERM")
+      await Promise.race([activeChild.exited, new Promise((r) => setTimeout(r, 5_000))])
+    }
+    if (activeTask) await activeTask
+    await flushSync()
+  }
+
+  function isAuthorized(req: Request): boolean {
+    if (!activeSecret) return true
+    return req.headers.get("x-internal-secret") === activeSecret
+  }
+
+  async function fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url)
+
+    if (req.method === "GET" && url.pathname === "/health") {
+      return Response.json({
+        ok: true,
+        gitSha,
+        status: progress?.status ?? "idle",
+        runId: progress?.runId ?? null,
+      })
+    }
+
+    if (req.method === "GET" && url.pathname === "/status") {
+      if (!isAuthorized(req)) return Response.json({ error: "unauthorized" }, { status: 401 })
+      return Response.json(
+        progress ?? {
+          runId: "",
+          status: "idle",
+          gitSha,
+          startedAt: "",
+          updatedAt: new Date().toISOString(),
+          syncedFiles: 0,
+          logTail: [],
+        }
+      )
+    }
+
+    if (req.method === "POST" && url.pathname === "/start") {
+      const payload = (await req.json()) as ContainerStartPayload
+      if (!payload?.request?.runId || !payload?.callbackOrigin || !payload?.internalSecret) {
+        return Response.json({ error: "invalid start payload" }, { status: 400 })
+      }
+      if (activeSecret && payload.internalSecret !== activeSecret) {
+        return Response.json({ error: "unauthorized" }, { status: 401 })
+      }
+      if (activeTask && progress) {
+        if (progress.runId === payload.request.runId) {
+          return Response.json({ accepted: true, alreadyRunning: true, progress }, { status: 200 })
+        }
+        return Response.json({ error: "another run is active", progress }, { status: 409 })
+      }
+      activeSecret = payload.internalSecret
+      activeTask = executeRun(payload)
+      return Response.json({ accepted: true, runId: payload.request.runId }, { status: 202 })
+    }
+
+    if (req.method === "POST" && url.pathname === "/cancel") {
+      if (!isAuthorized(req)) return Response.json({ error: "unauthorized" }, { status: 401 })
+      await cancel()
+      return Response.json({ cancelled: true, progress })
+    }
+
+    return Response.json({ error: "not found" }, { status: 404 })
+  }
+
+  return {
+    fetch,
+    cancel,
+    flushSync,
+    getProgress: () => progress,
+    waitForIdle: async () => {
+      if (activeTask) await activeTask
+    },
+  }
+}
+
+if (import.meta.main) {
+  const port = Number(process.env.PORT ?? 8080)
+  const app = createContainerApp()
+  const server = Bun.serve({ port, fetch: app.fetch })
+  console.log(`[memorybench-container] listening on :${server.port}`)
+
+  const shutdown = async () => {
+    console.log("[memorybench-container] received shutdown signal, flushing R2 sync...")
+    await app.cancel()
+    server.stop(true)
+    process.exit(0)
+  }
+  process.on("SIGTERM", () => void shutdown())
+  process.on("SIGINT", () => void shutdown())
+}
