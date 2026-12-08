@@ -1,10 +1,11 @@
-type LogLevel = "debug" | "info" | "warn" | "error"
+type LogLevel = "debug" | "info" | "warn" | "error" | "silent"
 
 const COLORS = {
   debug: "\x1b[90m",
   info: "\x1b[36m",
   warn: "\x1b[33m",
   error: "\x1b[31m",
+  silent: "",
   reset: "\x1b[0m",
   green: "\x1b[32m",
 }
@@ -16,8 +17,12 @@ class Logger {
     this.level = level
   }
 
+  get silent(): boolean {
+    return this.level === "silent"
+  }
+
   private shouldLog(level: LogLevel): boolean {
-    const levels: LogLevel[] = ["debug", "info", "warn", "error"]
+    const levels: LogLevel[] = ["debug", "info", "warn", "error", "silent"]
     return levels.indexOf(level) >= levels.indexOf(this.level)
   }
 
@@ -45,10 +50,12 @@ class Logger {
   }
 
   success(message: string) {
+    if (this.level === "silent") return
     console.log(`${COLORS.green}✓${COLORS.reset} ${message}`)
   }
 
   progress(current: number, total: number, message: string) {
+    if (this.level === "silent") return
     const percent = Math.round((current / total) * 100)
     const bar = "█".repeat(Math.floor(percent / 5)) + "░".repeat(20 - Math.floor(percent / 5))
     process.stdout.write(`\r${COLORS.info}[${bar}]${COLORS.reset} ${percent}% ${message}`)

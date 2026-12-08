@@ -68,7 +68,7 @@ export type Sleep = (seconds: number) => Promise<void>
 export const realSleep: Sleep = (s) => new Promise((resolve) => setTimeout(resolve, s * 1000))
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>
 
-/** Spaces calls evenly so a run stays under a requests-per-minute budget. */
+/** Spaces calls evenly so a run stays under a requests-per-minute budget, on the transport's clock. */
 export class RateLimiter {
   private readonly interval: number
   private next = 0
@@ -77,13 +77,13 @@ export class RateLimiter {
     this.interval = rpm ? 60 / rpm : 0
   }
 
-  async wait(): Promise<void> {
+  async wait(now: () => number, sleep: Sleep): Promise<void> {
     if (!this.interval) return
-    const now = performance.now() / 1000
-    const slot = Math.max(now, this.next)
+    const at = now()
+    const slot = Math.max(at, this.next)
     this.next = slot + this.interval
-    const delay = slot - now
-    if (delay > 0) await realSleep(delay)
+    const delay = slot - at
+    if (delay > 0) await sleep(delay)
   }
 }
 
@@ -172,7 +172,7 @@ export class Transport {
     let lastStatus: number | null = null
     let lastBody: unknown = null
     for (let n = 1; n <= this.maxAttempts; n++) {
-      if (args.limiter) await args.limiter.wait()
+      if (args.limiter) await args.limiter.wait(this.monotonic, this.sleep)
       const started = this.monotonic()
       const a = await args.attempt()
       const latencyMs = pyRound((this.monotonic() - started) * 1000, 1)
