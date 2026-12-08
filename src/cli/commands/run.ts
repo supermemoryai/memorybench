@@ -5,10 +5,11 @@ import type { ConcurrencyConfig } from "../../types/concurrency"
 import { PHASE_ORDER, getPhasesFromPhase } from "../../types/checkpoint"
 import { orchestrator, CheckpointManager } from "../../orchestrator"
 import { getAvailableProviders } from "../../providers"
-import { getAvailableBenchmarks } from "../../benchmarks"
+import { getAvailableBenchmarks, isProtocolOnlyBenchmark } from "../../benchmarks"
 import { listAvailableModels, DEFAULT_ANSWERING_MODEL } from "../../utils/models"
 import { logger } from "../../utils/logger"
 import { existsSync, readFileSync } from "fs"
+import { runProtocol } from "./protocol"
 
 const DEFAULT_JUDGE_MODEL = "gpt-4o"
 
@@ -25,6 +26,10 @@ interface RunArgs {
   fromPhase?: PhaseId
   concurrency?: ConcurrencyConfig
   providerConfig?: Record<string, unknown>
+  /** A protocol run's config (src/protocol/README.md); the run then follows that protocol instead of the orchestrator */
+  config?: string
+  stage?: string
+  runsDir?: string
 }
 
 /** Accepts inline JSON or a path to a JSON file */
@@ -99,6 +104,12 @@ export function parseRunArgs(args: string[]): RunArgs | null {
       concurrency.evaluate = parseInt(args[++i], 10)
     } else if (arg === "--force") {
       parsed.force = true
+    } else if (arg === "-c" || arg === "--config") {
+      parsed.config = args[++i]
+    } else if (arg === "--stage") {
+      parsed.stage = args[++i]
+    } else if (arg === "--runs-dir") {
+      parsed.runsDir = args[++i]
     } else if (arg === "--provider-config") {
       const providerConfig = parseProviderConfig(args[++i])
       if (!providerConfig) {
@@ -107,6 +118,10 @@ export function parseRunArgs(args: string[]): RunArgs | null {
       }
       parsed.providerConfig = providerConfig
     }
+  }
+
+  if (parsed.config) {
+    return parsed as RunArgs
   }
 
   if (!parsed.runId && (!parsed.provider || !parsed.benchmark)) {
@@ -134,6 +149,9 @@ export async function runCommand(args: string[]): Promise<void> {
     )
     console.log("  Continue run:   bun run src/index.ts run -r <runId> [-j <judge>] [-m <model>]")
     console.log("  From phase:     bun run src/index.ts run -r <runId> -f <phase>")
+    console.log(
+      "  Protocol run:   bun run src/index.ts run -c <config.toml> -r <runId> [-p supermemory] [-b <benchmark>] [--stage <stages>] [--runs-dir <dir>]"
+    )
     console.log("")
     console.log("Options:")
     console.log(`  -p, --provider         Memory provider: ${getAvailableProviders().join(", ")}`)
@@ -157,8 +175,29 @@ export async function runCommand(args: string[]): Promise<void> {
     console.log(
       "  --provider-config X    Provider settings as JSON or a JSON file path (stored with the run)"
     )
+    console.log(
+      "  -c, --config           A published protocol's run config (src/benchmarks/<name>/configs/*.toml); required for beam and atmbench"
+    )
+    console.log(
+      "  --stage                Protocol runs: all (default) or a comma list of plan, ingest, await, freeze, answer, judge, score"
+    )
+    console.log(
+      "  --runs-dir             Protocol runs: where run directories go (default: data/protocol/runs)"
+    )
     console.log("")
     console.log(`Available models: ${listAvailableModels().join(", ")}`)
+    return
+  }
+
+  if (parsed.config) {
+    process.exitCode = await runProtocol({
+      config: parsed.config,
+      runId: parsed.runId,
+      provider: parsed.provider,
+      benchmark: parsed.benchmark,
+      stage: parsed.stage,
+      runsDir: parsed.runsDir,
+    })
     return
   }
 
@@ -201,6 +240,13 @@ export async function runCommand(args: string[]): Promise<void> {
 
     if (!getAvailableProviders().includes(parsed.provider as ProviderName)) {
       console.error(`Invalid provider: ${parsed.provider}`)
+      return
+    }
+
+    if (isProtocolOnlyBenchmark(parsed.benchmark)) {
+      console.error(
+        `${parsed.benchmark} runs only under its published protocol: pass --config src/benchmarks/${parsed.benchmark}/configs/<file>.toml`
+      )
       return
     }
 

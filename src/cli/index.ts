@@ -30,14 +30,15 @@ Commands:
   status          Check run status
   serve           Start the web UI server
   dolphinbench    DolphinBench (agent + simulated apps); see src/benchmarks/dolphinbench/README.md
-  protocol        A benchmark under its authors' own protocol, every request recorded (LongMemEval-S,
-                  LoCoMo, BEAM, ATM-Bench); see src/protocol/README.md
+  protocol        fetch | verify | report for runs under a benchmark's published protocol (run --config);
+                  see src/protocol/README.md
   help            Show help (use 'help providers', 'help models', 'help benchmarks' for details)
 
 Examples:
   bun run src/index.ts run -p supermemory -b locomo -j gpt-4o -r run1
   bun run src/index.ts run -p supermemory -b locomo -j gpt-4o -r run1 -m sonnet-4.5
   bun run src/index.ts run -p mem0 -b longmemeval -j gemini-2.5-flash -r run2 -m opus-4.5
+  bun run src/index.ts run -p supermemory -b beam -c src/benchmarks/beam/configs/beam100k.toml -r beam100k
   bun run src/index.ts run -p filesystem -b locomo -j gpt-4o -r run-fs
   bun run src/index.ts run -p rag -b locomo -j gpt-4o -r run-rag
   bun run src/index.ts compare -p supermemory,filesystem,rag -b locomo -j gpt-4o -r compare1

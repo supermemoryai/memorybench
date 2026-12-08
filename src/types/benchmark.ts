@@ -1,4 +1,5 @@
 import type { UnifiedQuestion, UnifiedSession, QuestionTypeRegistry } from "./unified"
+import type { BenchmarkProtocol } from "./protocol"
 
 export interface BenchmarkJudgeInput {
   question: UnifiedQuestion
@@ -33,6 +34,11 @@ export interface Benchmark {
   buildAnswerPrompt?(question: UnifiedQuestion, context: string): string
   /** Standard judge prompt for this benchmark; takes priority over provider and default judge prompts */
   buildJudgePrompt?(input: BenchmarkJudgeInput): string
+  /**
+   * Opt-in: this benchmark under its authors' own protocol (official data release, judge, scoring and
+   * aggregation), used by `run --config <toml>`. `settings` is the config's [benchmark] table.
+   */
+  protocol?(settings: Record<string, unknown>): BenchmarkProtocol
 }
 
-export type BenchmarkName = "locomo" | "longmemeval" | "convomem"
+export type BenchmarkName = "locomo" | "longmemeval" | "convomem" | "beam" | "atmbench"

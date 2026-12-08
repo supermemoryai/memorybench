@@ -10,6 +10,8 @@ import type {
 import type { LoCoMoItem, LoCoMoMessage } from "./types"
 import { logger } from "../../utils/logger"
 import { buildLoCoMoAnswerPrompt, buildLoCoMoJudgePrompt } from "./prompts"
+import type { BenchmarkProtocol } from "../../types/protocol"
+import { LoCoMoProtocol } from "./protocol"
 
 const DEFAULT_DATA_PATH = "./data/benchmarks/locomo/locomo10.json"
 const GITHUB_DATASET_URL =
@@ -230,6 +232,10 @@ export class LoCoMoBenchmark implements Benchmark {
 
   getQuestionTypes(): QuestionTypeRegistry {
     return LOCOMO_QUESTION_TYPES
+  }
+
+  protocol(settings: Record<string, unknown>): BenchmarkProtocol {
+    return new LoCoMoProtocol(settings)
   }
 }
 

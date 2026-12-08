@@ -9,6 +9,8 @@ import type {
 } from "../../types/unified"
 import type { LongMemEvalItem } from "./types"
 import { logger } from "../../utils/logger"
+import type { BenchmarkProtocol } from "../../types/protocol"
+import { LongMemEvalProtocol } from "./protocol"
 
 const DEFAULT_DATA_PATH = "./data/benchmarks/longmemeval/datasets"
 const HF_DATASET_URL =
@@ -266,6 +268,10 @@ export class LongMemEvalBenchmark implements Benchmark {
 
   getQuestionTypes(): QuestionTypeRegistry {
     return LONGMEMEVAL_QUESTION_TYPES
+  }
+
+  protocol(settings: Record<string, unknown>): BenchmarkProtocol {
+    return new LongMemEvalProtocol(settings)
   }
 }
 
