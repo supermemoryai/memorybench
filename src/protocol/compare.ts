@@ -6,14 +6,12 @@
 
 import { readdirSync } from "fs"
 import { basename, join } from "path"
-import { readJson } from "./pipeline"
+import { openRun } from "./files"
 import { pyEqual, pyFormatFixed, pySplit, pyStr, pySum } from "./pycompat"
 
 function load(runDir: string): Map<string, any> {
   const out = new Map<string, any>()
-  for (const name of readdirSync(join(runDir, "questions")).sort()) {
-    if (!name.endsWith(".json")) continue
-    const t = readJson(join(runDir, "questions", name))
+  for (const t of openRun(runDir).traces()) {
     if (t.status === "judged" && t.judge.label !== "excluded") out.set(t.qid, t)
   }
   return out

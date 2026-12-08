@@ -136,4 +136,10 @@ export interface BenchmarkResult {
   byQuestionType: Record<string, QuestionTypeStats>
   questionTypeRegistry?: QuestionTypeRegistry
   evaluations: EvaluationResult[]
+  /**
+   * Runs under a benchmark's protocol: the scores as the authors' aggregation computes them over every planned
+   * question, with the run's deviations and the ledger position they were computed at. These are the run's
+   * result; `summary` counts answers scored exactly 1.
+   */
+  official?: Record<string, unknown>
 }

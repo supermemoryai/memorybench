@@ -1,43 +1,51 @@
-import type { Benchmark } from "../../types/benchmark"
+import type { Benchmark, BenchmarkConfig, QuestionFilter } from "../../types/benchmark"
 import type { UnifiedQuestion, UnifiedSession, QuestionTypeRegistry } from "../../types/unified"
 import type { BenchmarkProtocol } from "../../types/protocol"
+import { ProtocolView } from "../protocol-view"
 import { BeamProtocol } from "./protocol"
 
 /**
- * BEAM (arXiv 2510.27246) runs only under its authors' protocol: their rubric judge and per-tier aggregation
- * have no equivalent in the standard pipeline. Use `run --config src/benchmarks/beam/configs/<file>.toml`.
+ * BEAM (arXiv 2510.27246). It exists only under its authors' protocol: their probing questions, rubric judge and
+ * per-ability aggregation. Any provider can be run on it; one tier per run (default 100K, set in the run's
+ * [benchmark] table).
  */
 export class BeamBenchmark implements Benchmark {
   name = "beam"
+  searchLimit = 30
+  loaded: ProtocolView | null = null
 
-  private unsupported(): never {
-    throw new Error(
-      "BEAM runs only under its published protocol: pass --config src/benchmarks/beam/configs/<file>.toml"
-    )
+  async load(config?: BenchmarkConfig): Promise<void> {
+    const selection = config?.protocol ?? { settings: {} }
+    this.loaded = new ProtocolView(this.protocol(selection.settings), selection)
   }
 
-  async load(): Promise<void> {
-    this.unsupported()
+  private view(): ProtocolView {
+    if (!this.loaded) throw new Error("BEAM is not loaded")
+    return this.loaded
   }
 
-  getQuestions(): UnifiedQuestion[] {
-    this.unsupported()
+  getQuestions(filter?: QuestionFilter): UnifiedQuestion[] {
+    return this.view().getQuestions(filter)
   }
 
-  getHaystackSessions(): UnifiedSession[] {
-    this.unsupported()
+  getHaystackSessions(questionId: string): UnifiedSession[] {
+    return this.view().getHaystackSessions(questionId)
   }
 
-  getGroundTruth(): string {
-    this.unsupported()
+  getGroundTruth(questionId: string): string {
+    return this.view().getGroundTruth(questionId)
+  }
+
+  getContainerKey(questionId: string): string {
+    return this.view().getContainerKey(questionId)
   }
 
   getQuestionTypes(): QuestionTypeRegistry {
-    return {}
+    return this.loaded?.getQuestionTypes() ?? {}
   }
 
   protocol(settings: Record<string, unknown>): BenchmarkProtocol {
-    return new BeamProtocol(settings)
+    return new BeamProtocol({ tier: "100K", ...settings })
   }
 }
 

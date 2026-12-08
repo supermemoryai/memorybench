@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from "fs"
 import { join } from "path"
 import type { ScoreRow, Trace } from "../types/protocol"
-import { readJson, safeName } from "./pipeline"
+import { openRun, safeName } from "./files"
 import { pyFormatFixed, pyItems, pyJsonDumps, pySlice, pyStr, pyStrip } from "./pycompat"
 import { verifyRun } from "./verify"
 
@@ -209,9 +209,10 @@ export function buildReport(
 ): string {
   const out = join(runDir, "report")
   mkdirSync(join(out, "q"), { recursive: true })
-  const manifest = readJson(join(runDir, "manifest.json"))
-  const plan = readJson(join(runDir, "plan.json"))
-  const scores = readJson(join(runDir, "scores.json"))
+  const run = openRun(runDir)
+  const manifest = run.manifest()
+  const plan = run.plan()
+  const scores = run.scores()
   const verification = verifyRun(runDir, aggregate, rowExtras)
   const ledgerNote =
     "Ledger record numbers refer to lines of ledger.jsonl in the run directory" +
@@ -220,7 +221,7 @@ export function buildReport(
 
   const rows: { id: string; f: string; t: string; s: number; q: string }[] = []
   for (const pq of plan.questions) {
-    const t = readJson(join(runDir, "questions", `${safeName(pq.qid)}.json`))
+    const t = run.trace(pq.qid)!
     writeFileSync(join(out, "q", `${safeName(pq.qid)}.html`), questionPage(t, ledgerNote), "utf8")
     rows.push({
       id: t.qid,

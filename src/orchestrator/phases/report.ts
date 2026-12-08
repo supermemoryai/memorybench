@@ -12,6 +12,7 @@ import type {
   TokenMetrics,
 } from "../../types/unified"
 import { logger } from "../../utils/logger"
+import { writeJson } from "../../protocol/files"
 
 const REPORTS_DIR = "./data/runs"
 
@@ -199,8 +200,7 @@ export function generateReport(benchmark: Benchmark, checkpoint: RunCheckpoint):
     if (qCheckpoint.phases.evaluate.status !== "completed") continue
     const answerPhase = qCheckpoint.phases.answer
     if (answerPhase.promptTokens != null) allPromptTokens.push(answerPhase.promptTokens)
-    if (answerPhase.basePromptTokens != null)
-      allBasePromptTokens.push(answerPhase.basePromptTokens)
+    if (answerPhase.basePromptTokens != null) allBasePromptTokens.push(answerPhase.basePromptTokens)
     if (answerPhase.contextTokens != null) allContextTokens.push(answerPhase.contextTokens)
   }
 
@@ -296,14 +296,18 @@ export function generateReport(benchmark: Benchmark, checkpoint: RunCheckpoint):
   return result
 }
 
-export function saveReport(result: BenchmarkResult): string {
-  const reportsDir = join(REPORTS_DIR, result.runId)
+export function saveReport(
+  result: BenchmarkResult,
+  reportsDir = join(REPORTS_DIR, result.runId)
+): string {
   if (!existsSync(reportsDir)) {
     mkdirSync(reportsDir, { recursive: true })
   }
 
   const reportPath = join(reportsDir, "report.json")
-  writeFileSync(reportPath, JSON.stringify(result, null, 2))
+  // Official scores keep the spelling of their numbers (1.0, NaN), which JSON.stringify would not
+  if (result.official) writeJson(reportPath, result)
+  else writeFileSync(reportPath, JSON.stringify(result, null, 2))
 
   logger.success(`Report saved to ${reportPath}`)
   return reportPath
@@ -387,6 +391,11 @@ export function printReport(result: BenchmarkResult): void {
         `    Retrieval: Hit@${stats.retrieval.k}=${(stats.retrieval.hitAtK * 100).toFixed(0)}%, P=${(stats.retrieval.precisionAtK * 100).toFixed(0)}%, R=${(stats.retrieval.recallAtK * 100).toFixed(0)}%, MRR=${stats.retrieval.mrr.toFixed(2)}`
       )
     }
+  }
+  if (result.official) {
+    console.log("-".repeat(60))
+    console.log("\nOFFICIAL SCORES (the benchmark's own aggregation, over every planned question):")
+    console.log(JSON.stringify(result.official.results, null, 1))
   }
   console.log("=".repeat(60) + "\n")
 }

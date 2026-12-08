@@ -1,8 +1,8 @@
 /**
- * Independent check of a finished protocol run directory.
+ * Independent check of a finished run under a benchmark's protocol.
  *
  * This reads only recorded files: the run directory and, for a run that reuses another run's store or
- * answers, that run's directory beside it. It does not trust scores.json: it recomputes the score from the
+ * answers, that run's directory beside it. It does not trust the reported scores: it recomputes them from the
  * per-question traces, checks each trace against the raw ledger, and checks the rules the run claims to have
  * followed. Anyone with the published traces can run it.
  */
@@ -12,7 +12,7 @@ import { dirname, join } from "path"
 import type { ScoreRow, Trace } from "../types/protocol"
 import { readLedger, verifyChain, type ChainResult, type LedgerRecord } from "./ledger"
 import { extractText } from "./llm"
-import { readJson, safeName, traceToRow } from "./pipeline"
+import { openRun, traceToRow } from "./files"
 import { canonical, pyEqual, pyRepr } from "./pycompat"
 
 const ALLOWED_SM_HEADERS = new Set(["authorization", "content-type"])
@@ -55,20 +55,20 @@ export function verifyRun(
     checks.push({ check: name, ok: Boolean(ok), detail })
   const first5 = (xs: unknown[]) => pyRepr(xs.slice(0, 5))
 
-  const manifest = readJson(join(runDir, "manifest.json"))
-  const plan = readJson(join(runDir, "plan.json"))
+  const run = openRun(runDir)
+  const manifest = run.manifest()
+  const plan = run.plan()
   // A run may ask its questions against a store that another run ingested and froze.
   const reused: string | null = manifest.store?.ingest_from ?? null
-  const storeDir = reused ? join(dirname(runDir), reused) : runDir
-  const freeze = existsSync(join(storeDir, "freeze.json"))
-    ? readJson(join(storeDir, "freeze.json"))
-    : null
+  const storeRun = reused ? openRun(join(dirname(runDir), reused)) : run
+  const storeDir = storeRun.dir
+  const freeze = storeRun.freeze()
   // A run may also re-judge answers that another run recorded.
   const adopted: string | null = manifest.answers?.answers_from ?? null
   const answersDir = adopted ? join(dirname(runDir), adopted) : runDir
-  const scores = existsSync(join(runDir, "scores.json"))
-    ? readJson(join(runDir, "scores.json"))
-    : null
+  const scores = run.scores()
+  // The memory provider's document API, when the run used it; otherwise its requests are not in the ledger
+  const api: Record<string, any> | null = manifest.supermemory_api ?? null
 
   const chain = verifyChain(join(runDir, "ledger.jsonl"))
   check("ledger hash chain is intact", chain.ok, chain.error ?? `${chain.records} records`)
@@ -102,10 +102,10 @@ export function verifyRun(
   const lateIngest: number[] = []
   let answerCalls = new Map<string, number>()
   let searchCalls = new Map<string, number>()
-  const base = String(manifest.supermemory_api.base_url).replace(/\/+$/, "")
+  const base = String(api?.base_url ?? "").replace(/\/+$/, "")
   // A run may declare undocumented search headers in its manifest (listed there as a deviation).
   const declared = new Set<string>(
-    (manifest.supermemory_api.undocumented_search_headers ?? []).map((h: string) => h.toLowerCase())
+    (api?.undocumented_search_headers ?? []).map((h: string) => h.toLowerCase())
   )
   const countCalls = (rec: LedgerRecord) => {
     const qid = (rec.tags as any)?.qid
@@ -161,17 +161,19 @@ export function verifyRun(
     }
   }
   check("no credentials appear in the ledger", secrets === 0, `${secrets} record(s)`)
-  check(
-    "Supermemory requests carry only Authorization and Content-Type headers" +
-      (declared.size ? `, plus the declared ${[...declared].sort().join(", ")} on search` : ""),
-    !badHeaders.length,
-    first5(badHeaders)
-  )
-  check(
-    "Supermemory requests use only documented public v5 routes",
-    !badRoutes.length,
-    first5(badRoutes)
-  )
+  if (api)
+    check(
+      "Supermemory requests carry only Authorization and Content-Type headers" +
+        (declared.size ? `, plus the declared ${[...declared].sort().join(", ")} on search` : ""),
+      !badHeaders.length,
+      first5(badHeaders)
+    )
+  if (api)
+    check(
+      "Supermemory requests use only documented public v5 routes",
+      !badRoutes.length,
+      first5(badRoutes)
+    )
   check(
     "the store was frozen before any question was asked",
     freeze !== null && !early.length,
@@ -187,17 +189,22 @@ export function verifyRun(
   let missingDocs = 0
   let notReady = 0
   for (const pu of plan.units) {
-    const path = join(storeDir, "ingest", `${safeName(pu.key)}.json`)
-    const rec = existsSync(path) ? readJson(path) : { docs: [] }
+    const rec = storeRun.ingest(pu.key) ?? { docs: [] }
     const sent = new Map<string, any>(rec.docs.map((d: any) => [d.id, d]))
     for (const pd of pu.docs) {
       const d = sent.get(pd.id)
-      if (!d || d.content_sha256 !== pd.sha256 || !storeLedger.has(d.ledger_seq)) {
+      if (!d || d.content_sha256 !== pd.sha256 || (api && !storeLedger.has(d.ledger_seq))) {
         missingDocs += 1
         continue
       }
+      if (!api) continue
       const body = (storeLedger.get(d.ledger_seq)!.request as any).body ?? {}
       if (!pyEqual(body.id ?? null, pd.id) || !pyEqual(body.date ?? null, pd.date)) missingDocs += 1
+    }
+    // Without the document API the provider reports a container ready as a whole
+    if (!api) {
+      if (!rec.ready) notReady += rec.docs.length
+      continue
     }
     const ready = rec.ready?.docs ?? {}
     for (const d of rec.docs) {
@@ -238,19 +245,20 @@ export function verifyRun(
   const multiAnswer = [...answerCalls].filter(([, n]) => n > 1).map(([q]) => q)
   const multiSearch = [...searchCalls].filter(([, n]) => n > 1).map(([q]) => q)
   for (const pq of plan.questions) {
-    const path = join(runDir, "questions", `${safeName(pq.qid)}.json`)
-    if (!existsSync(path)) {
+    const t = run.trace(pq.qid)
+    if (!t) {
       problems.push(`${pq.qid}: no trace`)
       continue
     }
-    const t = readJson(path)
     if (t.status !== "judged") {
       problems.push(`${pq.qid}: status ${t.status ?? "None"}`)
       continue
     }
     if (t.judge.label !== "failed_search") {
       const s = qaLedger.get(t.search.ledger_seq) as any
-      if (
+      if (!api) {
+        // The provider's own search is not in the ledger; the trace is the only record of it
+      } else if (
         !s ||
         !pyEqual(s.request.body, t.search.request) ||
         !pyEqual(s.response.body, t.search.response)
@@ -291,7 +299,7 @@ export function verifyRun(
     !problems.length,
     problems.slice(0, 5).join("; ") + (problems.length > 5 ? ` (+${problems.length - 5} more)` : "")
   )
-  check("each question was searched once", !multiSearch.length, first5(multiSearch))
+  if (api) check("each question was searched once", !multiSearch.length, first5(multiSearch))
   check("each question was answered once", !multiAnswer.length, first5(multiAnswer))
   if (scores) {
     check(

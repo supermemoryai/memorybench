@@ -25,6 +25,8 @@ export interface IngestPhaseCheckpoint {
   status: PhaseStatus
   completedSessions: string[]
   ingestResult?: IngestResult
+  /** Runs under a protocol: the container's record of what was posted (the run's ingest/<container>.json) */
+  recordFile?: string
   startedAt?: string
   completedAt?: string
   durationMs?: number
@@ -90,6 +92,8 @@ export interface QuestionCheckpoint {
   questionType: string
   questionDate?: string
   sessions?: SessionMetadata[]
+  /** Runs under a protocol: how often the question's search or answer was started again after an interruption */
+  restarts?: number
   phases: {
     ingest: IngestPhaseCheckpoint
     indexing: IndexingPhaseCheckpoint

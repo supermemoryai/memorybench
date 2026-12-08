@@ -17,7 +17,7 @@ import { dirname, join } from "path"
 import { ACCURACY_PROMPT } from "../benchmarks/locomo/protocol-prompts"
 import { anscheckPrompt } from "../benchmarks/longmemeval/protocol"
 import { readLedger, sha256Text } from "./ledger"
-import { readJson } from "./pipeline"
+import { openRun } from "./files"
 import { pyEqual, pyFormat, pyLen, pyRepr, pyStr, pyStrip } from "./pycompat"
 import { isPyAlnum } from "./pyctype"
 import { PyPattern } from "./pyre"
@@ -79,16 +79,13 @@ function standsAlone(text: string, needle: string): boolean {
 }
 
 export function auditRun(runDir: string): AuditCheck[] {
-  const manifest = readJson(join(runDir, "manifest.json"))
+  const run = openRun(runDir)
+  const manifest = run.manifest()
   const bench: string = manifest.benchmark
   const settings: Record<string, any> = manifest.config.benchmark ?? {}
   const checks: AuditCheck[] = []
   const check = (name: string, ok: boolean, detail = "") => checks.push({ check: name, ok, detail })
-  const questions = join(runDir, "questions")
-  const traces: any[] = (existsSync(questions) ? readdirSync(questions) : [])
-    .filter((f) => f.endsWith(".json"))
-    .sort()
-    .map((f) => readJson(join(questions, f)))
+  const traces: any[] = run.traces()
 
   // 1. Ingestion: this run's own ledger, and the ledger of the run whose store it reused
   let [badKeys, badMeta, labelled, nDocs] = [0, 0, 0, 0]

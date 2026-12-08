@@ -4,12 +4,19 @@ import { orchestrator, CheckpointManager } from "../../orchestrator"
 import { getAvailableProviders } from "../../providers"
 import { getAvailableBenchmarks } from "../../benchmarks"
 import { logger } from "../../utils/logger"
+import { Orchestrator } from "../../orchestrator"
+import { runStopping, settingsRuns } from "./run"
 
 interface IngestArgs {
   provider?: string
   benchmark?: string
   runId: string
   force?: boolean
+  /** As for `run`: named settings, under which the benchmark's documents are ingested as its protocol fixes them */
+  preset?: string
+  config?: string
+  runsDir?: string
+  runIdGenerated?: boolean
 }
 
 function generateRunId(): string {
@@ -32,16 +39,23 @@ export function parseIngestArgs(args: string[]): IngestArgs | null {
       parsed.runId = args[++i]
     } else if (arg === "--force") {
       parsed.force = true
+    } else if (arg === "--preset") {
+      parsed.preset = args[++i]
+    } else if (arg === "-c" || arg === "--config") {
+      parsed.config = args[++i]
+    } else if (arg === "--runs-dir") {
+      parsed.runsDir = args[++i]
     }
   }
 
   // Either runId alone (for continuation) or provider+benchmark (for new run)
-  if (!parsed.runId && (!parsed.provider || !parsed.benchmark)) {
+  if (!parsed.runId && !parsed.config && (!parsed.provider || !parsed.benchmark)) {
     return null
   }
 
   if (!parsed.runId) {
     parsed.runId = generateRunId()
+    parsed.runIdGenerated = true
   }
 
   return parsed as IngestArgs
@@ -62,10 +76,41 @@ export async function ingestCommand(args: string[]): Promise<void> {
     console.log(`  -b, --benchmark  Benchmark: ${getAvailableBenchmarks().join(", ")}`)
     console.log("  -r, --run-id     Run identifier")
     console.log("  --force          Clear existing checkpoint and start fresh")
+    console.log(
+      "  --preset NAME    Ingest under the benchmark's protocol with a named settings file (see `run`)"
+    )
+    console.log("  -c, --config     Like --preset, for a settings file of your own")
+    console.log("  --runs-dir DIR   Where run directories go (default: data/runs)")
     return
   }
 
-  const checkpointManager = new CheckpointManager()
+  const checkpointManager = new CheckpointManager(parsed.runsDir)
+  const runner = parsed.runsDir ? new Orchestrator(parsed.runsDir) : orchestrator
+
+  if (parsed.preset || parsed.config) {
+    let runs
+    try {
+      runs = settingsRuns(parsed)
+    } catch (exc) {
+      console.error((exc as Error).message)
+      process.exitCode = 1
+      return
+    }
+    for (const run of runs) {
+      logger.info(`Settings: ${run.file}, run id ${run.runId}`)
+      await runStopping(() =>
+        runner.ingest({
+          provider: (parsed.provider ?? "supermemory") as ProviderName,
+          benchmark: run.benchmark,
+          runId: run.runId,
+          settings: run.settings,
+          force: parsed.force,
+        })
+      )
+      if (process.exitCode) return
+    }
+    return
+  }
 
   if (checkpointManager.exists(parsed.runId)) {
     const checkpoint = checkpointManager.load(parsed.runId)!
@@ -105,7 +150,7 @@ export async function ingestCommand(args: string[]): Promise<void> {
     }
   }
 
-  await orchestrator.ingest({
+  await runner.ingest({
     provider: parsed.provider as ProviderName,
     benchmark: parsed.benchmark as BenchmarkName,
     runId: parsed.runId,

@@ -1,29 +1,39 @@
 /**
- * The TypeScript runner against the Python runner it replaces, on every published config chain.
+ * The orchestrator against the Python runner it replaces, on every published settings chain.
  *
- * Each fixture in fixtures/pipeline/ was recorded by running the Python runner offline: the published configs,
+ * Each fixture in fixtures/pipeline/ was recorded by running the Python runner offline: the published settings,
  * pointed at in-process fakes, on a subset of units, with injected HTTP errors, a document that fails once and one
  * that sticks, and a virtual clock. The same chain runs here against the same fakes, and every ledger record (the
- * documents posted, every search, reader and judge request and response), every file the runs write (manifest,
- * plan, freeze, traces, scores, official exports, the HTML report) and the verification must match it after
- * normalization (see parity.ts). PARITY_DUMP=<dir> writes the normalized TypeScript records for a diff against the
- * generator's --dump output.
+ * documents posted, every search, reader and judge request and response), every record the runs keep (manifest,
+ * plan, ingest records, freeze, traces, scores, official exports, the HTML report) and the verification must match
+ * it after normalization (see parity.ts). PARITY_DUMP=<dir> writes the normalized records of this side for a diff
+ * against the generator's --dump output.
  */
 
 import { describe, expect, test } from "bun:test"
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os"
 import { join, resolve } from "path"
-import { SupermemoryProvider } from "../../providers/supermemory"
-import { ProtocolRun, StageError } from "../pipeline"
-import { pyEqual } from "../pycompat"
+import { Orchestrator } from "../../orchestrator"
+import { PROTOCOL_BENCHMARKS } from "../../orchestrator/settings"
+import { logger } from "../../utils/logger"
+import { pyEqual, pyRepr } from "../pycompat"
 import { protocolFactory } from "../registry"
 import { buildReport } from "../report"
 import { verifyRun } from "../verify"
 import { fakeFetch } from "./fakes"
 import { FIXTURES, normalize, ParitySupermemory, parityLLM, recordRun, VirtualTime } from "./parity"
 
+logger.setLevel("silent")
+
 const REPO = resolve(import.meta.dir, "../../..")
+
+/** The error a run stops on: `Name('message')` of the first cause, as Python prints an exception */
+function rootCause(exc: unknown): string {
+  let cause = exc as Error
+  while (cause.cause instanceof Error) cause = cause.cause
+  return `${cause.name.replace(/^Py/, "")}(${pyRepr(cause.message)})`
+}
 const families = readdirSync(join(FIXTURES, "pipeline"))
   .filter((f) => f.endsWith(".json"))
   .map((f) => f.slice(0, -5))
@@ -63,23 +73,32 @@ for (const family of families) {
           }
           const llm = parityLLM(family, expected.reader)
           const factory = protocolFactory(cfg.run.benchmark)
-          const run = new ProtocolRun(join(root, expected.id), cfg, {
-            benchmark: factory,
-            provider: new SupermemoryProvider(),
-            env: expected.env,
-            sleep: vt.sleep,
-            clock: vt.time,
-            log: () => {},
-            fetch: fakeFetch(sm!, llm),
-          })
           let error: string | null = null
           try {
-            await run.run()
+            await new Orchestrator(root).run({
+              provider: "supermemory",
+              benchmark: PROTOCOL_BENCHMARKS[cfg.run.benchmark],
+              judgeModel: "official",
+              runId: expected.id,
+              settings: cfg,
+              runtime: {
+                env: expected.env,
+                sleep: vt.sleep,
+                clock: vt.time,
+                log: () => {},
+                fetch: fakeFetch(sm!, llm),
+              },
+            })
           } catch (exc) {
-            if (!(exc instanceof StageError)) throw exc
-            error = exc.message
+            error = rootCause(exc)
           }
-          expect({ run: expected.id, error }).toEqual({ run: expected.id, error: expected.error })
+          // The Python runner tried every question and reported how many failed; the orchestrator stops at the
+          // first. The cause must be the same one.
+          expect({ run: expected.id, failed: error !== null }).toEqual({
+            run: expected.id,
+            failed: expected.error !== null,
+          })
+          if (error !== null) expect(expected.error).toContain(error)
           let verification: unknown
           if (error === null) {
             const bench = factory(cfg.benchmark ?? {})

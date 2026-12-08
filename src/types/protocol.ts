@@ -1,15 +1,16 @@
 /**
- * Protocol runs: a benchmark run under its authors' own protocol, opted into with `run --config <toml>` or, for
- * the config behind a published number, `run -p supermemory -b <benchmark>`.
+ * A benchmark under its authors' protocol: their data release, their judge, their scoring and aggregation.
  *
- * A benchmark that supports them implements `Benchmark.protocol`, which returns the hooks below. The
- * runner (src/protocol/pipeline.ts) owns everything else: the hash-chained ledger of every external call,
- * the frozen store, one search and one reader call per question, and the per-question traces.
+ * A benchmark that supports it implements `Benchmark.protocol`, which builds the hooks below from the [benchmark]
+ * table of a run's settings. The orchestrator runs it through the same phases as every other benchmark, and adds
+ * what a protocol asks for: every model call recorded in a hash-chained ledger, a store that is frozen before any
+ * question is asked, one search and one reader call per question, and a trace per question.
  */
 
 import type { ChatResult } from "../protocol/llm"
 import type { ContextOptions } from "../protocol/context"
 import type { Tags } from "../protocol/transport"
+import type { UnifiedSession } from "./unified"
 
 /** One document sent to the memory provider (one conversation session, email, ...). */
 export interface ProtocolDoc {
@@ -94,8 +95,40 @@ export interface ScoreRow {
   [extra: string]: unknown
 }
 
-/** A per-question trace file, as written to questions/<qid>.json. */
+/** A question's trace: what was searched, read and judged, each call citing its ledger records. */
 export type Trace = Record<string, any>
+
+/** Which part of a benchmark a run covers ([run.subset] of its settings). Empty means all of it. */
+export interface ProtocolSubset {
+  unit_keys?: string[]
+  max_units?: number
+  max_questions_per_unit?: number
+  /** Smoke tests of very large stores; the oldest documents are kept */
+  max_docs_per_unit?: number
+  /** Development checks only: reads the dataset's evidence labels, so such a run is never a reported result */
+  only_questions_with_evidence_in_kept_docs?: boolean
+  question_ids?: string[]
+}
+
+/** How `Benchmark.load` is asked for the protocol form of a benchmark */
+export interface ProtocolSelection {
+  /** The [benchmark] table of the run's settings */
+  settings: Record<string, unknown>
+  subset?: ProtocolSubset
+  /** Sends documents with no namespace description at all, to measure what the description contributes */
+  omitSupportingContext?: boolean
+}
+
+/** A benchmark loaded under its protocol: the hooks, and the units and questions the run covers. */
+export interface LoadedProtocol {
+  readonly hooks: BenchmarkProtocol
+  readonly units: ProtocolUnit[]
+  readonly questions: ProtocolQuestion[]
+  unit(key: string): ProtocolUnit
+  question(qid: string): ProtocolQuestion
+  /** A unit's documents as sessions, for a provider that ingests conversations */
+  sessions(unitKey: string): UnifiedSession[]
+}
 
 export interface BenchmarkProtocol {
   /** The benchmark's name in run directories and namespaces ("longmemeval_s", "locomo", "beam", "atm_bench") */

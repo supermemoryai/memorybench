@@ -1,18 +1,23 @@
 /**
- * Runs recorded protocol runs again through the whole TypeScript pipeline, with the network replaced by the
- * run's own ledger. Set RUNS to a directory of run directories, as for replay.test.ts; a run also needs its
- * ledger.jsonl, and the run it names in ingest_from or answers_from beside it. RUNS_ONLY=<regex> picks run ids;
- * REPLAY_DUMP=<dir> writes both forms of every file that differs.
+ * Runs recorded runs again through the orchestrator, with the network replaced by the run's own ledger. Set RUNS
+ * to a directory of run directories, as for replay.test.ts; a run also needs its ledger.jsonl, and the run it
+ * names in ingest_from or answers_from beside it. RUNS_ONLY=<regex> picks run ids; REPLAY_DUMP=<dir> writes both
+ * forms of every file that differs.
  *
  * A question or re-judging run: every request is answered with the response recorded for the same method, URL,
  * body and reference date. The new ledger must hold the recorded records and no others, and the manifest, plan,
- * traces, official exports and scores.json must equal the recorded files. Clock values, sequence numbers, HTTP
- * header values (not the names of the headers sent to Supermemory) and machine paths are left out of both sides. Three things changed after the runs were made and are
- * set aside: the wording of the manifest's provenance notes (its pinned commits and hashes are compared), the
- * notes beside a run's re-check commands, and the name of BEAM's export files (`-smevals.json`, now
- * `-memorybench.json`).
+ * traces, official exports and scores must equal the recorded files. Clock values, sequence numbers, HTTP
+ * header values (not the names of the headers sent to Supermemory) and machine paths are left out of both sides.
+ * Three things changed after the runs were made and are set aside: the wording of the manifest's provenance notes
+ * (its pinned commits and hashes are compared), the notes beside a run's re-check commands, and the name of BEAM's
+ * export files (`-smevals.json`, now `-memorybench.json`).
  *
- * A run that ingested its own store is planned and ingested again: each post is answered from the ledger and
+ * The recorded runs were written by the Python runner; the orchestrator keeps the same records in its own run
+ * directory. A recorded trace `questions/<id>.json` is compared with the trace in `results/<id>.json`, and
+ * `scores.json` with the official scores in `report.json`. The orchestrator's `checkpoint.json` has no recorded
+ * counterpart.
+ *
+ * A run that ingested its own store is created and ingested again: each post is answered from the ledger and
  * each status request with "done". The plan must equal the recorded one and each namespace must receive the
  * recorded documents in the recorded order. Status polling follows the clock and is not compared.
  */
@@ -34,13 +39,15 @@ import {
 } from "fs"
 import { tmpdir } from "os"
 import { join, relative, sep } from "path"
-import { SupermemoryProvider } from "../../providers/supermemory"
-import type { Provider } from "../../types/provider"
-import { type Config, ProtocolRun, type Stage } from "../pipeline"
+import { Orchestrator } from "../../orchestrator"
+import { PROTOCOL_BENCHMARKS } from "../../orchestrator/settings"
+import { logger } from "../../utils/logger"
+import type { Config } from "../files"
 import { canonical, jsonText, pyJsonLoads } from "../pycompat"
-import { protocolFactory } from "../registry"
 import type { Fetch } from "../transport"
 import { sha, VirtualTime } from "./parity"
+
+logger.setLevel("silent")
 
 const RUNS = process.env.RUNS
 const ONLY = process.env.RUNS_ONLY ? new RegExp(process.env.RUNS_ONLY) : null
@@ -143,11 +150,29 @@ function files(dir: string, base = dir): string[] {
   })
 }
 
-/** A file in the form two runs of the same protocol must share */
-function fileForm(path: string, runId: string): string {
+/** Where the orchestrator keeps what a recorded run has in the file `rel`, and under which key of that file */
+function located(rel: string): [string, string | null] {
+  const trace = /^questions\/(.+)$/.exec(rel)
+  if (trace) return [`results/${trace[1]}`, "trace"]
+  if (rel === "scores.json") return ["report.json", "official"]
+  return [rel.replace(/results-smevals\.json$/, "results-memorybench.json"), null]
+}
+
+/** The orchestrator's files under the names a recorded run gives them; its checkpoint has no recorded counterpart */
+function recordedNames(dir: string): string[] {
+  return files(dir)
+    .filter((rel) => rel !== "checkpoint.json")
+    .map((rel) => (rel === "report.json" ? "scores.json" : rel.replace(/^results\//, "questions/")))
+}
+
+/** A file, or the part of it under `key`, in the form two runs of the same protocol must share */
+function fileForm(path: string, runId: string, key: string | null = null): string {
   const text = readFileSync(path, "utf8")
   if (path.endsWith(`${sep}manifest.json`)) return canonical(manifestForm(pyJsonLoads(text), runId))
-  if (path.endsWith(".json")) return canonical(comparable(pyJsonLoads(text), runId))
+  if (path.endsWith(".json")) {
+    const value: any = pyJsonLoads(text)
+    return canonical(comparable(key ? value[key] : value, runId))
+  }
   return paths(text, runId)
 }
 
@@ -156,9 +181,10 @@ const currentName = (rel: string): string =>
   rel.replace(/results-smevals\.json$/, "results-memorybench.json")
 
 function sameFile(recorded: string, ours: string, rel: string, runId: string): boolean {
-  if (!existsSync(join(ours, currentName(rel)))) return false
+  const [where, key] = located(rel)
+  if (!existsSync(join(ours, where))) return false
   const want = fileForm(join(recorded, rel), runId)
-  const got = fileForm(join(ours, currentName(rel)), runId)
+  const got = fileForm(join(ours, where), runId, key)
   if (want !== got && process.env.REPLAY_DUMP) {
     const base = join(process.env.REPLAY_DUMP, runId, rel.replaceAll("/", "__"))
     mkdirSync(join(process.env.REPLAY_DUMP, runId), { recursive: true })
@@ -174,15 +200,6 @@ function shadow(recorded: string, root: string): void {
   if (existsSync(dir)) return
   mkdirSync(dir)
   for (const name of readdirSync(recorded)) symlinkSync(join(recorded, name), join(dir, name))
-}
-
-/** The Supermemory provider without its request-per-minute pacing, which waits on the real clock */
-function unpaced(): Provider {
-  const provider = new SupermemoryProvider()
-  return Object.assign(Object.create(provider), {
-    openDocumentStore: (transport: any, settings: any) =>
-      provider.openDocumentStore(transport, { ...settings, rpm: null }),
-  })
 }
 
 /** The config a run started from. A re-judging config may omit [reader]; its manifest shows the one it took over. */
@@ -256,23 +273,21 @@ async function replayQuestions(dir: string, manifest: any, root: string) {
   const cfg = startingConfig(manifest)
   const vt = new VirtualTime(1_800_000_000)
   const out = join(root, runId)
-  const run = new ProtocolRun(out, cfg, {
-    benchmark: protocolFactory(cfg.run.benchmark),
-    provider: unpaced(),
-    env: keysOf(cfg),
-    sleep: vt.sleep,
-    clock: vt.time,
-    log: () => {},
-    fetch,
+  await new Orchestrator(root).run({
+    provider: "supermemory",
+    benchmark: PROTOCOL_BENCHMARKS[cfg.run.benchmark],
+    judgeModel: "official",
+    runId,
+    settings: cfg,
+    runtime: { env: keysOf(cfg), sleep: vt.sleep, clock: vt.time, log: () => {}, fetch },
   })
-  await run.run()
 
   const sentDigests: string[] = []
   for (const line of lines(join(out, "ledger.jsonl")))
     if (line.trim()) sentDigests.push(recordDigest(pyJsonLoads(line), runId))
   const recordedFiles = files(dir)
   const want = recordedFiles.map(currentName).sort()
-  const got = files(out).sort()
+  const got = recordedNames(out).sort()
   const differing = recordedFiles.filter((f) => !sameFile(dir, out, f, runId))
   return {
     unknown,
@@ -331,16 +346,15 @@ async function replayStore(dir: string, manifest: any, root: string) {
   const cfg = startingConfig(manifest)
   const vt = new VirtualTime(1_800_000_000)
   const out = join(root, runId)
-  const stages: Stage[] = ["plan", "ingest"]
-  await new ProtocolRun(out, cfg, {
-    benchmark: protocolFactory(cfg.run.benchmark),
-    provider: unpaced(),
-    env: keysOf(cfg),
-    sleep: vt.sleep,
-    clock: vt.time,
-    log: () => {},
-    fetch,
-  }).run(stages)
+  await new Orchestrator(root).run({
+    provider: "supermemory",
+    benchmark: PROTOCOL_BENCHMARKS[cfg.run.benchmark],
+    judgeModel: "official",
+    runId,
+    settings: cfg,
+    phases: ["ingest"],
+    runtime: { env: keysOf(cfg), sleep: vt.sleep, clock: vt.time, log: () => {}, fetch },
+  })
 
   const order = (m: Map<string, Map<string, string>>) =>
     [...m].sort(([a], [b]) => (a < b ? -1 : 1)).map(([url, docs]) => [url, [...docs]])
@@ -362,7 +376,7 @@ async function replayStore(dir: string, manifest: any, root: string) {
   }
 }
 
-describe.skipIf(!RUNS)("recorded runs replay through the TypeScript pipeline", () => {
+describe.skipIf(!RUNS)("recorded runs replay through the orchestrator", () => {
   for (const dir of RUNS ? runDirs(RUNS) : []) {
     const name = dir.slice(RUNS!.length + 1)
     test(

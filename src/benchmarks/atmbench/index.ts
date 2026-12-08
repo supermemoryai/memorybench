@@ -1,40 +1,47 @@
-import type { Benchmark } from "../../types/benchmark"
+import type { Benchmark, BenchmarkConfig, QuestionFilter } from "../../types/benchmark"
 import type { UnifiedQuestion, UnifiedSession, QuestionTypeRegistry } from "../../types/unified"
 import type { BenchmarkProtocol } from "../../types/protocol"
+import { ProtocolView } from "../protocol-view"
 import { AtmBenchProtocol } from "./protocol"
 
 /**
- * ATM-Bench (arXiv 2603.01990) runs only under its authors' protocol: its per-type scorers (exact match,
- * Jaccard, LLM judge) and retrieval diagnostics have no equivalent in the standard pipeline. Use
- * `run --config src/benchmarks/atmbench/configs/<file>.toml`.
+ * ATM-Bench (arXiv 2603.01990). It exists only under its authors' protocol: one archive of emails, images and
+ * videos shared by every question, and their per-type scorers (exact match, Jaccard, LLM judge). Any provider
+ * can be run on it.
  */
 export class AtmBenchBenchmark implements Benchmark {
   name = "atmbench"
+  searchLimit = 30
+  loaded: ProtocolView | null = null
 
-  private unsupported(): never {
-    throw new Error(
-      "ATM-Bench runs only under its published protocol: pass --config src/benchmarks/atmbench/configs/<file>.toml"
-    )
+  async load(config?: BenchmarkConfig): Promise<void> {
+    const selection = config?.protocol ?? { settings: {} }
+    this.loaded = new ProtocolView(this.protocol(selection.settings), selection)
   }
 
-  async load(): Promise<void> {
-    this.unsupported()
+  private view(): ProtocolView {
+    if (!this.loaded) throw new Error("ATM-Bench is not loaded")
+    return this.loaded
   }
 
-  getQuestions(): UnifiedQuestion[] {
-    this.unsupported()
+  getQuestions(filter?: QuestionFilter): UnifiedQuestion[] {
+    return this.view().getQuestions(filter)
   }
 
-  getHaystackSessions(): UnifiedSession[] {
-    this.unsupported()
+  getHaystackSessions(questionId: string): UnifiedSession[] {
+    return this.view().getHaystackSessions(questionId)
   }
 
-  getGroundTruth(): string {
-    this.unsupported()
+  getGroundTruth(questionId: string): string {
+    return this.view().getGroundTruth(questionId)
+  }
+
+  getContainerKey(questionId: string): string {
+    return this.view().getContainerKey(questionId)
   }
 
   getQuestionTypes(): QuestionTypeRegistry {
-    return {}
+    return this.loaded?.getQuestionTypes() ?? {}
   }
 
   protocol(settings: Record<string, unknown>): BenchmarkProtocol {

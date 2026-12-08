@@ -10,6 +10,7 @@ import type {
 import type { LongMemEvalItem } from "./types"
 import { logger } from "../../utils/logger"
 import type { BenchmarkProtocol } from "../../types/protocol"
+import { ProtocolView } from "../protocol-view"
 import { LongMemEvalProtocol } from "./protocol"
 
 const DEFAULT_DATA_PATH = "./data/benchmarks/longmemeval/datasets"
@@ -88,7 +89,14 @@ export class LongMemEvalBenchmark implements Benchmark {
   private sessionsMap: Map<string, UnifiedSession[]> = new Map()
   private dataPath: string = ""
 
+  /** Set while the benchmark is loaded under its authors' protocol; the methods below then serve that form */
+  loaded: ProtocolView | null = null
+
   async load(config?: BenchmarkConfig): Promise<void> {
+    if (config?.protocol) {
+      this.loaded = new ProtocolView(this.protocol(config.protocol.settings), config.protocol)
+      return
+    }
     this.dataPath = config?.dataPath || DEFAULT_DATA_PATH
     const fullPath = join(process.cwd(), this.dataPath)
     const rawDataPath = join(fullPath, "longmemeval_s_cleaned.json")
@@ -240,6 +248,7 @@ export class LongMemEvalBenchmark implements Benchmark {
   }
 
   getQuestions(filter?: QuestionFilter): UnifiedQuestion[] {
+    if (this.loaded) return this.loaded.getQuestions(filter)
     let result = [...this.questions]
 
     if (filter?.questionTypes?.length) {
@@ -258,10 +267,12 @@ export class LongMemEvalBenchmark implements Benchmark {
   }
 
   getHaystackSessions(questionId: string): UnifiedSession[] {
+    if (this.loaded) return this.loaded.getHaystackSessions(questionId)
     return this.sessionsMap.get(questionId) || []
   }
 
   getGroundTruth(questionId: string): string {
+    if (this.loaded) return this.loaded.getGroundTruth(questionId)
     const question = this.questions.find((q) => q.questionId === questionId)
     return question?.groundTruth || ""
   }

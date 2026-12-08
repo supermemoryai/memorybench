@@ -16,6 +16,10 @@ import { runSearchPhase } from "./phases/search"
 import { runAnswerPhase } from "./phases/answer"
 import { runEvaluatePhase } from "./phases/evaluate"
 import { generateReport, saveReport, printReport } from "./phases/report"
+import { ProtocolContext, type ProtocolRuntime } from "./protocol"
+import { commandLineSettings, selectionOf } from "./settings"
+import { type Config, manifestPath, readJson, resultPath } from "../protocol/files"
+import { existsSync } from "fs"
 
 export interface OrchestratorOptions {
   provider: ProviderName
@@ -30,6 +34,15 @@ export interface OrchestratorOptions {
   questionIds?: string[]
   phases?: ("ingest" | "indexing" | "search" | "answer" | "evaluate" | "report")[]
   providerConfig?: Record<string, unknown>
+  /**
+   * A run settings file (`--preset`, `--config`): the benchmark runs under its authors' protocol, with the
+   * models, search and ingest settings the file names. A continued run uses the settings it recorded.
+   */
+  settings?: Config
+  /** [benchmark] settings for a benchmark that exists only under its protocol, when no settings file is given */
+  benchmarkSettings?: Record<string, unknown>
+  /** Tests only: the environment, clock and network of a run under a protocol */
+  runtime?: ProtocolRuntime
 }
 
 function selectQuestionsBySampling(
@@ -69,8 +82,8 @@ function selectQuestionsBySampling(
 export class Orchestrator {
   private checkpointManager: CheckpointManager
 
-  constructor() {
-    this.checkpointManager = new CheckpointManager()
+  constructor(runsDir?: string) {
+    this.checkpointManager = new CheckpointManager(runsDir)
   }
 
   async run(options: OrchestratorOptions): Promise<void> {
@@ -88,14 +101,9 @@ export class Orchestrator {
       phases = ["ingest", "indexing", "search", "answer", "evaluate", "report"],
     } = options
 
-    const judgeModelInfo = resolveModel(judgeModel)
-    const judgeName = judgeModelInfo.provider as JudgeName
-
     logger.info(`Starting MemoryBench run: ${providerName} + ${benchmarkName}`)
     logger.info(`Run ID: ${runId}`)
-    logger.info(
-      `Judge: ${judgeModelInfo.displayName} (${judgeModelInfo.id}), Answering Model: ${answeringModel}`
-    )
+    logger.info(`Judge: ${judgeModel}, Answering Model: ${answeringModel}`)
     logger.info(`Force: ${force}, Phases: ${phases?.join(", ") || "all"}`)
     if (sampling) {
       logger.info(`Sampling config received: ${JSON.stringify(sampling)}`)
@@ -124,6 +132,13 @@ export class Orchestrator {
     let targetQuestionIds: string[] | undefined
     let isNewRun = false
 
+    const runDir = this.checkpointManager.getRunPath(runId)
+    // A run made with a settings file is continued with the settings it recorded
+    const recorded: Config | undefined = existsSync(manifestPath(runDir))
+      ? readJson(manifestPath(runDir)).config
+      : undefined
+    const given = options.settings ?? recorded
+
     if (!this.checkpointManager.exists(runId)) {
       isNewRun = true
       checkpoint = this.checkpointManager.create(
@@ -144,8 +159,27 @@ export class Orchestrator {
     }
 
     const benchmark = createBenchmark(benchmarkName)
-    await benchmark.load()
+    await benchmark.load(given ? { protocol: selectionOf(given) } : undefined)
     const allQuestions = benchmark.getQuestions()
+
+    // The benchmark's protocol form is loaded: because the run has settings, or because it has no other form
+    const provider = createProvider(providerName)
+    const loaded = benchmark.loaded ?? null
+    const protocol = loaded
+      ? new ProtocolContext(
+          runDir,
+          given ??
+            commandLineSettings(
+              runId,
+              loaded.hooks.name,
+              answeringModel,
+              options.benchmarkSettings
+            ),
+          loaded,
+          provider,
+          options.runtime
+        )
+      : null
 
     if (this.checkpointManager.exists(runId) && !isNewRun) {
       checkpoint = this.checkpointManager.load(runId)!
@@ -212,6 +246,7 @@ export class Orchestrator {
         logger.info(`In-progress questions: ${inProgressQuestions.join(", ")}`)
       }
 
+      protocol?.open(targetQuestionIds, Boolean(options.settings))
       this.checkpointManager.updateStatus(checkpoint, "running")
     } else {
       logger.info(
@@ -243,9 +278,20 @@ export class Orchestrator {
         ? allQuestions.filter((q) => targetQuestionIds!.includes(q.questionId))
         : allQuestions
 
+      if (protocol) {
+        // Fixed before anything is ingested: the plan and the manifest, and the container of every unit
+        protocol.open(targetQuestionIds, true)
+        checkpoint.dataSourceRunId = protocol.storeRunId
+        checkpoint.judge = String(protocol.cfg.benchmark?.judge_model_override ?? "official")
+        checkpoint.answeringModel = protocol.cfg.reader.model
+        checkpoint.concurrency = concurrency ?? protocol.concurrency()
+      }
+
       for (const q of questionsToInit) {
         const containerKey = benchmark.getContainerKey?.(q.questionId) ?? q.questionId
-        const containerTag = `${containerKey}-${checkpoint.dataSourceRunId}`
+        const containerTag = protocol
+          ? protocol.containerTag(loaded!.question(q.questionId).unit)
+          : `${containerKey}-${checkpoint.dataSourceRunId}`
         this.checkpointManager.initQuestion(checkpoint, q.questionId, containerTag, {
           question: q.question,
           groundTruth: q.groundTruth,
@@ -254,14 +300,21 @@ export class Orchestrator {
         })
       }
 
+      if (protocol) this.adoptRecorded(checkpoint, protocol)
+
       this.checkpointManager.updateStatus(checkpoint, "running")
     }
 
-    const provider = createProvider(providerName)
     if (checkpoint.providerConfig) {
       logger.info(`Provider config: ${JSON.stringify(checkpoint.providerConfig)}`)
     }
-    await provider.initialize({ ...getProviderConfig(providerName), ...checkpoint.providerConfig })
+    // A document store is opened with the run's own settings; the provider itself is then not used
+    if (!protocol?.store) {
+      await provider.initialize({
+        ...getProviderConfig(providerName),
+        ...checkpoint.providerConfig,
+      })
+    }
 
     if (phases.includes("ingest")) {
       await runIngestPhase(
@@ -269,12 +322,21 @@ export class Orchestrator {
         benchmark,
         checkpoint,
         this.checkpointManager,
-        targetQuestionIds
+        targetQuestionIds,
+        protocol
       )
     }
 
     if (phases.includes("indexing")) {
-      await runIndexingPhase(provider, checkpoint, this.checkpointManager, targetQuestionIds)
+      await runIndexingPhase(
+        provider,
+        checkpoint,
+        this.checkpointManager,
+        targetQuestionIds,
+        protocol
+      )
+      // Every container is processed: ingestion is closed before the first question is asked
+      await protocol?.freeze()
     }
 
     if (phases.includes("search")) {
@@ -283,7 +345,8 @@ export class Orchestrator {
         benchmark,
         checkpoint,
         this.checkpointManager,
-        targetQuestionIds
+        targetQuestionIds,
+        protocol
       )
     }
 
@@ -293,35 +356,67 @@ export class Orchestrator {
         checkpoint,
         this.checkpointManager,
         targetQuestionIds,
-        provider
+        provider,
+        protocol
       )
     }
 
     if (phases.includes("evaluate")) {
-      const judge = createJudge(judgeName)
-      const judgeConfig = getJudgeConfig(judgeName)
-      judgeConfig.model = judgeModel
-      await judge.initialize(judgeConfig)
+      // A benchmark under its protocol is judged by its authors' judge, not by the run's judge model
+      let judge = null
+      if (!protocol) {
+        const judgeName = resolveModel(judgeModel).provider as JudgeName
+        judge = createJudge(judgeName)
+        const judgeConfig = getJudgeConfig(judgeName)
+        judgeConfig.model = judgeModel
+        await judge.initialize(judgeConfig)
+      }
       await runEvaluatePhase(
         judge,
         benchmark,
         checkpoint,
         this.checkpointManager,
         targetQuestionIds,
-        provider
+        provider,
+        protocol
       )
     }
 
     if (phases.includes("report")) {
       const report = generateReport(benchmark, checkpoint)
-      saveReport(report)
-      printReport(report)
+      if (protocol) report.official = protocol.scores()
+      saveReport(report, runDir)
+      if (!logger.silent) printReport(report)
     }
 
     // Flush all pending checkpoint saves before marking as complete
     await this.checkpointManager.flush(checkpoint.runId)
     this.checkpointManager.updateStatus(checkpoint, "completed")
     logger.success("Run complete!")
+  }
+
+  /**
+   * A run that asks its questions against another run's store starts with its documents ingested; one that
+   * judges another run's answers again also starts with every question searched and answered.
+   */
+  private adoptRecorded(checkpoint: RunCheckpoint, protocol: ProtocolContext): void {
+    if (!protocol.ingestFrom) return
+    const at = new Date().toISOString()
+    const adopted = { status: "completed" as const, completedAt: at, durationMs: 0 }
+    if (protocol.answersFrom) protocol.adoptAnswers()
+    for (const q of Object.values(checkpoint.questions)) {
+      q.phases.ingest = { ...adopted, completedSessions: [] }
+      q.phases.indexing = { ...adopted }
+      if (!protocol.answersFrom) continue
+      const trace = protocol.readTrace(q.questionId)!
+      q.phases.search = {
+        ...adopted,
+        resultFile: resultPath(protocol.dir, q.questionId),
+        resultCount: trace.search?.n_results ?? 0,
+      }
+      q.phases.answer = { ...adopted, hypothesis: trace.hypothesis ?? "" }
+    }
+    this.checkpointManager.save(checkpoint)
   }
 
   async ingest(

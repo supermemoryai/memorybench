@@ -3,6 +3,11 @@
  * fixtures/pipeline/*.json (scripts/protocol/parity_fixtures.py in the history before the Python runner was
  * removed). Everything here is a line-by-line port of that script: a difference in it is a difference in the test,
  * not in the runner.
+ *
+ * The orchestrator searches every question before it answers any; the Python runner searched and answered one
+ * question at a time. The records are the same and their order is not, so the fixtures were recorded with the
+ * positions in the ledger left out (`seq`, `ledger_seq` and the like) and the ledger records sorted. Whether each
+ * trace cites the right ledger records is what `verifyRun` checks, and its result is part of every fixture.
  */
 
 import { createHash } from "crypto"
@@ -37,11 +42,14 @@ const VOLATILE = new Set([
   "python",
   "runtime",
   "platform",
+  ...["seq", "ledger_seq", "attempt_seqs", "ready_seq", "reported_seq", "delete_seq"],
+  "reported_failed_seq",
 ])
 const LONG = 400
 const TEXT_HASH = /\b[0-9a-f]{64}\b/g
 const TEXT_FLOAT = /(?<![A-Za-z0-9_.])(-?[0-9]+)\.0(?![A-Za-z0-9_.])/g
 const TEXT_CODE = /(<summary>Code version<\/summary><pre>)[\s\S]*?(<\/pre>)/g
+const TEXT_SEQ = /ledger record [0-9[\], ]+/g
 /** A re-check command quotes a path only where the checkout's location needs it; the fixture must not depend on that */
 const QUOTED_PATH = /'(<(?:RUNS|REPO)>[^']*)'/g
 
@@ -222,7 +230,19 @@ export interface RecordedRun {
   full: { files: Record<string, unknown>; ledger: unknown[] }
 }
 
-/** Digests of every ledger record and every file of a run directory, in the generator's normal form. */
+/**
+ * A file of the orchestrator's run directory under the name the Python runner gave the same record, and the key
+ * of the file that record is under: a question's trace was `questions/<id>.json`, the official scores
+ * `scores.json`. The orchestrator's checkpoint has no counterpart.
+ */
+function recordedAs(rel: string): [string, string | null] | null {
+  if (rel === "checkpoint.json") return null
+  if (rel === "report.json") return ["scores.json", "official"]
+  if (rel.startsWith("results/")) return [`questions/${rel.slice("results/".length)}`, "trace"]
+  return [rel, null]
+}
+
+/** Digests of every ledger record and every record file of a run directory, in the generator's normal form. */
 export function recordRun(runDir: string, roots: [string, string][]): RecordedRun {
   const out: RecordedRun = {
     files: {},
@@ -239,12 +259,21 @@ export function recordRun(runDir: string, roots: [string, string][]): RecordedRu
     out.ledger_order.push(digest(keyOrder(rec)))
     out.full.ledger.push(rec)
   }
+  out.ledger.sort()
+  out.ledger_order.sort()
   for (const path of walk(runDir).sort()) {
-    const rel = relative(runDir, path).split(sep).join("/")
-    if (rel === "ledger.jsonl") continue
+    const own = relative(runDir, path).split(sep).join("/")
+    if (own === "ledger.jsonl") continue
+    const named = recordedAs(own)
+    if (!named) continue
+    const [rel, key] = named
     let text = readFileSync(path, "utf8")
     if (path.endsWith(".json")) {
-      const value = normalize(pyJsonLoads(text), roots)
+      const parsed: any = pyJsonLoads(text)
+      const record = key ? parsed[key] : parsed
+      // A run stopped before it was scored has a report with no official scores, as it had no scores.json
+      if (record === undefined) continue
+      const value = normalize(record, roots)
       out.files[rel] = digest(value)
       out.files_order[rel] = digest(keyOrder(value))
       out.full.files[rel] = value
@@ -255,6 +284,7 @@ export function recordRun(runDir: string, roots: [string, string][]): RecordedRu
         .replace(TEXT_CODE, "$1$2")
         .replace(TEXT_HASH, "<sha256>")
         .replace(TEXT_FLOAT, "$1")
+        .replace(TEXT_SEQ, "ledger record ")
       out.files[rel] = sha(text).slice(0, 16)
       out.full.files[rel] = text
     }

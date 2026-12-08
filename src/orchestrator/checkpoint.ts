@@ -240,6 +240,26 @@ export class CheckpointManager {
     this.save(checkpoint)
   }
 
+  /**
+   * Marks a question's phase as started. For a run under a protocol, a phase that was already started and did
+   * not complete counts as a restart of the question.
+   */
+  beginPhase(
+    checkpoint: RunCheckpoint,
+    questionId: string,
+    phase: "search" | "answer" | "evaluate",
+    countRestart = false
+  ): number {
+    const q = checkpoint.questions[questionId]
+    const interrupted = ["in_progress", "failed"].includes(q.phases[phase].status)
+    if (countRestart && interrupted) q.restarts = (q.restarts ?? 0) + 1
+    this.updatePhase(checkpoint, questionId, phase, {
+      status: "in_progress",
+      startedAt: new Date().toISOString(),
+    })
+    return q.restarts ?? 0
+  }
+
   getPhaseStatus(
     checkpoint: RunCheckpoint,
     questionId: string,

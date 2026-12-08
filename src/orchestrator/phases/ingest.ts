@@ -1,10 +1,12 @@
 import type { Provider, IngestResult } from "../../types/provider"
 import type { Benchmark } from "../../types/benchmark"
 import type { RunCheckpoint } from "../../types/checkpoint"
+import type { UnifiedSession } from "../../types/unified"
 import { CheckpointManager } from "../checkpoint"
 import { logger } from "../../utils/logger"
 import { ConcurrentExecutor } from "../concurrent"
 import { resolveConcurrency } from "../../types/concurrency"
+import type { ProtocolContext } from "../protocol"
 
 const RATE_LIMIT_MS = 1000
 
@@ -13,8 +15,14 @@ export async function runIngestPhase(
   benchmark: Benchmark,
   checkpoint: RunCheckpoint,
   checkpointManager: CheckpointManager,
-  questionIds?: string[]
+  questionIds?: string[],
+  protocol?: ProtocolContext | null
 ): Promise<void> {
+  if (protocol?.ingestClosed) {
+    // Ingestion is closed for good once a run is frozen, so a resumed run can pass through here safely
+    logger.info("Ingest skipped: the store is frozen")
+    return
+  }
   const questions = benchmark.getQuestions()
   const targetQuestions = questionIds
     ? questions.filter((q) => questionIds.includes(q.questionId))
@@ -77,6 +85,46 @@ export async function runIngestPhase(
     `Ingesting ${leads.length} containers for ${pendingQuestions.length} questions (concurrency: ${concurrency})...`
   )
 
+  /** One provider call per session; progress is saved after each so a retry or resume skips what was sent */
+  const ingestSessions = async (
+    sessions: UnifiedSession[],
+    containerTag: string,
+    questionId: string
+  ): Promise<IngestResult> => {
+    checkpointManager.updateSessions(
+      checkpoint,
+      questionId,
+      sessions.map((s) => ({
+        sessionId: s.sessionId,
+        date: s.metadata?.date as string | undefined,
+        messageCount: s.messages.length,
+      }))
+    )
+    const ingest = checkpoint.questions[questionId].phases.ingest
+    const completedSessions = ingest.completedSessions
+    const ingestResult: IngestResult = {
+      documentIds: [...(ingest.ingestResult?.documentIds || [])],
+      ...(ingest.ingestResult?.taskIds && { taskIds: [...ingest.ingestResult.taskIds] }),
+    }
+    for (const session of sessions) {
+      if (completedSessions.includes(session.sessionId)) continue
+
+      const result = await provider.ingest([session], { containerTag })
+
+      ingestResult.documentIds.push(...result.documentIds)
+      if (result.taskIds?.length) {
+        ingestResult.taskIds = [...(ingestResult.taskIds || []), ...result.taskIds]
+      }
+
+      completedSessions.push(session.sessionId)
+      checkpointManager.updatePhase(checkpoint, questionId, "ingest", {
+        completedSessions,
+        ingestResult,
+      })
+    }
+    return ingestResult
+  }
+
   await ConcurrentExecutor.executePooled({
     items: leads,
     concurrency,
@@ -87,13 +135,6 @@ export async function runIngestPhase(
       const containerTag = tagOf(question.questionId)
       const sessions = benchmark.getHaystackSessions(question.questionId)
 
-      const sessionsMetadata = sessions.map((s) => ({
-        sessionId: s.sessionId,
-        date: s.metadata?.date as string | undefined,
-        messageCount: s.messages.length,
-      }))
-      checkpointManager.updateSessions(checkpoint, question.questionId, sessionsMetadata)
-
       const startTime = Date.now()
       checkpointManager.updatePhase(checkpoint, question.questionId, "ingest", {
         status: "in_progress",
@@ -101,37 +142,17 @@ export async function runIngestPhase(
       })
 
       try {
-        const ingest = checkpoint.questions[question.questionId].phases.ingest
-        const completedSessions = ingest.completedSessions
-        // Saved after every session so a retry or resume keeps IDs from sessions it skips
-        const ingestResult: IngestResult = {
-          documentIds: [...(ingest.ingestResult?.documentIds || [])],
-          ...(ingest.ingestResult?.taskIds && { taskIds: [...ingest.ingestResult.taskIds] }),
-        }
-
-        for (const session of sessions) {
-          if (completedSessions.includes(session.sessionId)) {
-            continue
-          }
-
-          const result = await provider.ingest([session], { containerTag })
-
-          ingestResult.documentIds.push(...result.documentIds)
-          if (result.taskIds?.length) {
-            ingestResult.taskIds = [...(ingestResult.taskIds || []), ...result.taskIds]
-          }
-
-          completedSessions.push(session.sessionId)
-          checkpointManager.updatePhase(checkpoint, question.questionId, "ingest", {
-            completedSessions,
-            ingestResult,
-          })
-        }
+        // Under a protocol the container's documents and the record of what was posted are the run's own
+        const outcome = protocol
+          ? {
+              recordFile: await protocol.ingest(protocol.loaded.question(question.questionId).unit),
+            }
+          : { ingestResult: await ingestSessions(sessions, containerTag, question.questionId) }
 
         const durationMs = Date.now() - startTime
         checkpointManager.updatePhase(checkpoint, question.questionId, "ingest", {
           status: "completed",
-          ingestResult,
+          ...outcome,
           completedAt: new Date().toISOString(),
           durationMs,
         })
