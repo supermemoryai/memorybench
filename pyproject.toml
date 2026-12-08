@@ -1,10 +1,5 @@
-# Tooling for the Python in this repository: the protocol runner (src/protocol), the benchmark adapters and the
-# DolphinBench driver (src/benchmarks/*), their tests and scripts. Nothing here is an installable package; the
-# runner's dependencies are in src/protocol/requirements.txt.
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["src"]
+# Tooling for the Python in this repository: the DolphinBench driver (src/benchmarks/dolphinbench). Nothing here
+# is an installable package.
 
 [tool.ruff]
 target-version = "py311"
@@ -23,14 +18,11 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# Imports that follow a sys.path line; tuple unpacking that names every field for readability
-"scripts/protocol/*" = ["E402", "RUF059"]
-"tests/*" = ["E402", "RUF059"]
+# Imports that follow a sys.path line
 "src/benchmarks/dolphinbench/*" = ["E402"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
-    "protocol", "benchmarks",
     "mb_agent", "mb_harness", "mb_hermes", "mb_hermes_shim", "mb_judge", "mb_memory", "mb_proxy",
 ]
 # DolphinBench's own modules, imported from its pinned checkout
