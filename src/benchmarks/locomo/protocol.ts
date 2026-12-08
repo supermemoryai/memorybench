@@ -50,6 +50,7 @@ import type {
   Trace,
 } from "../../types/protocol"
 import { callToJudgeCall } from "../../types/protocol"
+import type { UnifiedMessage } from "../../types/unified"
 import type { ChatResult } from "../../protocol/llm"
 import { truthy } from "../../protocol/context"
 import { sha256Text } from "../../protocol/ledger"
@@ -502,10 +503,21 @@ export class LoCoMoProtocol implements BenchmarkProtocol {
         for (let k = 0; k < 5; k++) if (a.t[k] !== b.t[k]) return a.t[k] - b.t[k]
         return a.n - b.n
       })
+      const turns = new Map<string, UnifiedMessage[]>()
       const docs: ProtocolDoc[] = stamped.map(({ t: [y, mo, d, h, mi], n }) => {
         const dateTime: string = conv[`session_${n}_date_time`]
         const p = (v: number, w = 2) => String(v).padStart(w, "0")
         const iso = `${p(y, 4)}-${p(mo)}-${p(d)}T${p(h)}:${p(mi)}:00Z`
+        turns.set(
+          `session-${p(n, 3)}`,
+          (conv[`session_${n}`] as any[]).map((turn) => ({
+            role: turn.speaker === speakers[0] ? "user" : "assistant",
+            content: turn.blip_caption
+              ? `${turn.text} [shared a photo: ${turn.blip_caption}]`
+              : turn.text,
+            speaker: turn.speaker,
+          }))
+        )
         return {
           id: `session-${p(n, 3)}`,
           content: sessionText(dateTime, conv[`session_${n}`]),
@@ -522,7 +534,7 @@ export class LoCoMoProtocol implements BenchmarkProtocol {
           `${key}: supportingContext is ${pyLen(context)} characters; the documented limit is 1500`
         )
       }
-      units.push({ key, docs, supportingContext: context, meta: { speakers } })
+      units.push({ key, docs, supportingContext: context, meta: { speakers }, turns })
       ;(sample.qa as any[]).forEach((qa, index) => {
         const cat: number = qa.category
         // Mem0's evals.py and llm_judge.py skip category 5

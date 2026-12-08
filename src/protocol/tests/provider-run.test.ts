@@ -123,6 +123,11 @@ describe("a protocol benchmark with a provider's own ingest and search", () => {
         plan.units[0].docs.map((d: any) => d.id)
       )
       expect(new Set(memory.ingested.map((i) => i.containerTag))).toEqual(new Set([tag]))
+      // A session arrives as the conversation's own turns, not as one block of text
+      expect(memory.ingested.every((i) => i.roles.length > 1)).toBe(true)
+      expect(new Set(memory.ingested.flatMap((i) => i.roles))).toEqual(
+        new Set(["user", "assistant"])
+      )
 
       // One search per question, with the benchmark's query, through the provider
       const bench = protocolFactory("beam")({ tier: "100K" })

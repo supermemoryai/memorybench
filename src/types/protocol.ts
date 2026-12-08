@@ -10,7 +10,7 @@
 import type { ChatResult } from "../protocol/llm"
 import type { ContextOptions } from "../protocol/context"
 import type { Tags } from "../protocol/transport"
-import type { UnifiedSession } from "./unified"
+import type { UnifiedMessage, UnifiedSession } from "./unified"
 
 /** One document sent to the memory provider (one conversation session, email, ...). */
 export interface ProtocolDoc {
@@ -30,6 +30,11 @@ export interface ProtocolUnit {
   /** Documented per-namespace `supportingContext`, at most 1500 characters */
   supportingContext: string | null
   meta?: Record<string, unknown>
+  /**
+   * By document id, the turns a document was rendered from, for a provider that ingests conversations rather
+   * than documents. Without them such a provider gets the document's text as one message.
+   */
+  turns?: Map<string, UnifiedMessage[]>
 }
 
 export interface ProtocolQuestion {

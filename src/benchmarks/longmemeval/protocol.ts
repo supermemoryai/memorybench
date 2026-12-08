@@ -31,6 +31,7 @@ import type {
   Trace,
 } from "../../types/protocol"
 import { callToJudgeCall } from "../../types/protocol"
+import type { UnifiedMessage } from "../../types/unified"
 import { sha256Text } from "../../protocol/ledger"
 import * as official from "../../protocol/official"
 import { pyFormat, pyJsonDumps, pyRepr, pyStrip, pySum } from "../../protocol/pycompat"
@@ -190,19 +191,22 @@ export class LongMemEvalProtocol implements BenchmarkProtocol {
           if (parsed[a][k] !== parsed[b][k]) return parsed[a][k] - parsed[b][k]
         return a - b
       })
+      const turns = new Map<string, UnifiedMessage[]>()
       const docs: ProtocolDoc[] = order.map((i, rank) => {
         const iso = isoOf(parsed[i])
         // Only `role` and `content` are used. `has_answer` and the dataset's session ids (some of which start
         // with "answer_") are gold labels and never leave this machine.
         const clean = sessions[i].map((t: any) => ({ role: t.role, content: t.content }))
+        const id = `session-${String(rank + 1).padStart(3, "0")}`
+        turns.set(id, clean)
         return {
-          id: `session-${String(rank + 1).padStart(3, "0")}`,
+          id,
           content: sessionText(dates[i], clean),
           date: iso,
           metadata: { sessionDate: dates[i], sessionDateISO: iso, sessionNumber: rank + 1 },
         }
       })
-      units.push({ key: qid, docs, supportingContext: SUPPORTING_CONTEXT, meta: {} })
+      units.push({ key: qid, docs, supportingContext: SUPPORTING_CONTEXT, meta: {}, turns })
       questions.push({
         qid,
         unit: qid,

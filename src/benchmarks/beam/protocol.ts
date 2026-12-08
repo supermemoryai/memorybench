@@ -40,6 +40,7 @@ import type {
   Trace,
 } from "../../types/protocol"
 import { callToJudgeCall } from "../../types/protocol"
+import type { UnifiedMessage } from "../../types/unified"
 import type { ChatResult } from "../../protocol/llm"
 import { truthy } from "../../protocol/context"
 import { sha256Text } from "../../protocol/ledger"
@@ -248,23 +249,32 @@ function size(text: string): number {
  * documented limit.
  */
 export function sessionDocuments(turns: Turn[], header: string, maxBytes: number): string[] {
+  return sessionParts(turns, header, maxBytes).map((part) => part.text)
+}
+
+/** The documents of `sessionDocuments`, each with the messages it holds */
+function sessionParts(
+  turns: Turn[],
+  header: string,
+  maxBytes: number
+): { text: string; messages: Message[] }[] {
   const whole = header + "\n\n" + turns.flat().map(messageText).join("\n\n")
-  if (size(whole) <= maxBytes) return [whole]
+  if (size(whole) <= maxBytes) return [{ text: whole, messages: turns.flat() }]
   const overhead = size(header) + PART_LINE_RESERVE
   const budget = maxBytes - overhead
-  const blocks: string[] = []
+  const blocks: { text: string; messages: Message[] }[] = []
   for (const turn of turns) {
     const text = turn.map(messageText).join("\n\n")
-    if (size(text) <= budget) blocks.push(text)
-    else blocks.push(...turn.map(messageText))
+    if (size(text) <= budget) blocks.push({ text, messages: turn })
+    else blocks.push(...turn.map((m) => ({ text: messageText(m), messages: [m] })))
   }
-  const parts: string[][] = [[]]
+  const parts: { text: string; messages: Message[] }[][] = [[]]
   let used = 0
   for (const block of blocks) {
-    const need = size(block) + 2
+    const need = size(block.text) + 2
     if (need + overhead > SUPERMEMORY_DOC_LIMIT_BYTES) {
       throw new Error(
-        `a single message of ${size(block)} bytes passes Supermemory's document limit`
+        `a single message of ${size(block.text)} bytes passes Supermemory's document limit`
       )
     }
     if (parts[parts.length - 1].length && used + need > budget) {
@@ -274,9 +284,12 @@ export function sessionDocuments(turns: Turn[], header: string, maxBytes: number
     parts[parts.length - 1].push(block)
     used += need
   }
-  return parts.map(
-    (p, i) => `${header}\nPart ${i + 1} of ${parts.length} of this session\n\n` + p.join("\n\n")
-  )
+  return parts.map((p, i) => ({
+    text:
+      `${header}\nPart ${i + 1} of ${parts.length} of this session\n\n` +
+      p.map((b) => b.text).join("\n\n"),
+    messages: p.flatMap((b) => b.messages),
+  }))
 }
 
 /** Stands in for the authors' model object inside their evaluate_* functions, recording every call. */
@@ -421,6 +434,7 @@ export class BeamProtocol implements BenchmarkProtocol {
       const key = this.unitKey(n)
       const chat = this.readChatJson(chatFile)
       const docs: ProtocolDoc[] = []
+      const docTurns = new Map<string, UnifiedMessage[]>()
       // Sessions are ingested in conversation order, which is the order the chat happened in.
       sessionsOf(chat, this.tier).forEach((turns, i) => {
         const number = i + 1
@@ -433,7 +447,8 @@ export class BeamProtocol implements BenchmarkProtocol {
         }
         const shown = `${MONTH_NAMES[day[1] - 1]} ${day[2]}, ${day[0]}`
         const iso = `${isoDate(day)}T00:00:00Z`
-        const texts = sessionDocuments(turns, `Session date: ${shown}`, this.maxDocBytes)
+        const parts = sessionParts(turns, `Session date: ${shown}`, this.maxDocBytes)
+        const texts = parts.map((part) => part.text)
         texts.forEach((text, p) => {
           const part = p + 1
           const metadata: Record<string, unknown> = {
@@ -447,6 +462,13 @@ export class BeamProtocol implements BenchmarkProtocol {
             id += `-part-${String(part).padStart(2, "0")}`
           }
           docs.push({ id, content: text, date: iso, metadata })
+          docTurns.set(
+            id,
+            parts[p].messages.map((m) => ({
+              role: m.role === "assistant" ? "assistant" : "user",
+              content: pyStr(m.content),
+            }))
+          )
         })
       })
       units.push({
@@ -454,6 +476,7 @@ export class BeamProtocol implements BenchmarkProtocol {
         docs,
         supportingContext: SUPPORTING_CONTEXT,
         meta: { tier: this.tier, conversation: n, chat_file: chatFile },
+        turns: docTurns,
       })
 
       const probing = this.readChatJson(this.questionFiles.get(n)!) as Record<string, any[]>

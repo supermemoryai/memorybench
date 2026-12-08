@@ -65,12 +65,21 @@ function select(
   return { units, questions }
 }
 
-/** A document as a session, for providers that ingest conversations: the document's text as one message. */
-function sessionOf(doc: ProtocolDoc): UnifiedSession {
+/**
+ * A document as a session, for providers that ingest conversations: the turns it was rendered from, or its text
+ * as one message where the benchmark's documents are not conversations.
+ */
+function sessionOf(unit: ProtocolUnit, doc: ProtocolDoc): UnifiedSession {
+  const speakers = unit.meta?.speakers as string[] | undefined
   return {
     sessionId: doc.id,
-    messages: [{ role: "user", content: doc.content }],
-    metadata: { ...doc.metadata, ...(doc.date ? { date: doc.date } : {}) },
+    messages: unit.turns?.get(doc.id) ?? [{ role: "user", content: doc.content }],
+    metadata: {
+      ...doc.metadata,
+      ...(doc.date ? { date: doc.date } : {}),
+      ...(doc.metadata.sessionDate ? { formattedDate: doc.metadata.sessionDate } : {}),
+      ...(speakers ? { speakerA: speakers[0], speakerB: speakers[1] } : {}),
+    },
   }
 }
 
@@ -118,7 +127,8 @@ export class ProtocolView implements LoadedProtocol {
   }
 
   sessions(unitKey: string): UnifiedSession[] {
-    return this.unit(unitKey).docs.map(sessionOf)
+    const unit = this.unit(unitKey)
+    return unit.docs.map((doc) => sessionOf(unit, doc))
   }
 
   getHaystackSessions(questionId: string): UnifiedSession[] {
