@@ -3,7 +3,8 @@
  * which LoCoMo's official evaluation.py uses to normalise tokens before computing F1.
  *
  * Ported rule for rule from nltk/stem/porter.py (NLTK 3.10). Words are handled as arrays of code points,
- * as Python indexes strings. The protocol tests compare it with NLTK on every token of the dataset.
+ * as Python indexes strings. The protocol tests compare it with NLTK on every token of the dataset
+ * (semantics.test.ts).
  */
 
 const VOWELS = new Set(["a", "e", "i", "o", "u"])

@@ -10,7 +10,10 @@ inputs built to reach their edge cases:
 - `scipy.stats.kendalltau(x, y).statistic`, BEAM's event-ordering score, on rankings with and without ties;
 - `np.sum` and `np.mean` of float64 arrays of every length up to past NumPy's pairwise-summation block sizes;
 - `shlex.quote`, which writes the paths in a run's recorded re-check commands, on paths with spaces, quotes and
-  non-ASCII letters.
+  non-ASCII letters;
+- NLTK's `PorterStemmer`, which LoCoMo's token F1 stems with: on a word list, and on every distinct token of the
+  pinned LoCoMo file. Of the second only the count and one digest are kept, because the dataset is not
+  redistributed here.
 
 src/protocol/tests/semantics.test.ts recomputes all of it.
 
@@ -20,6 +23,7 @@ Usage: PYTHONPATH=src python scripts/protocol/semantics_fixtures.py [--seed S] [
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import shlex
@@ -29,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 from json_repair import repair_json
+from nltk.stem import PorterStemmer
 from scipy.stats import kendalltau
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -143,6 +148,44 @@ def shell_quote_cases(rng: random.Random, n: int) -> list:
     return [[text, shlex.quote(text)] for text in cases]
 
 
+PORTER_WORDS = """
+caresses ponies ties caress cats feed agreed plastered bled motoring sing conflated troubled sized hopping tanned
+falling hissing fizzed failing filing happy sky relational conditional rational valenci hesitanci digitizer
+conformabli radicalli differentli vileli analogousli vietnamization predication operator feudalism decisiveness
+hopefulness callousness formaliti sensitiviti sensibiliti triplicate formative formalize electriciti electrical
+hopeful goodness revival allowance inference airliner gyroscopic adjustable defensible irritant replacement
+adjustment dependent adoption homologou communism activate angulariti homologous effective bowdlerize probate rate
+cease controll roll dying lying tying skies sky news innings inning outings outing cannings canning howe proceed
+exceed succeed died agreed owed humbled meeting stating siezed itemization sensational traditional reference
+colonizer plotted possibly generously running ran easily flies denied spied fishing fished argued argue argues
+arguing argus try tries tried trying a an as is was its us be yes abilities ability university universe generalizations
+oscillators y ya yed ying eed eedly ingly edly s ss sses ies ied ee ion tion sion ization ational tional alize icate
+iciti ical ful ness ement ment ent ou ism ate iti ous ive ize Running SKIES naïve café 123 12th mother-in-law
+""".split()
+
+
+def porter_cases() -> dict:
+    ps = PorterStemmer()  # as evaluation.py creates it
+    bench = L.LoCoMo({"protocol": "official_f1"}, ROOT / "data" / "protocol")
+    normalize = bench._eval_qa.__globals__["normalize_answer"]
+    tokens: set[str] = set()
+
+    def walk(v) -> None:
+        if isinstance(v, str):
+            tokens.update(normalize(v).split())  # the tokens f1_score stems
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+
+    walk(json.loads(bench.data_path.read_text(encoding="utf-8")))
+    lines = "".join(f"{t}\t{ps.stem(t)}\n" for t in sorted(tokens))
+    return {"words": [[w, ps.stem(w)] for w in PORTER_WORDS], "dataset_tokens": len(tokens),
+            "dataset_sha256": hashlib.sha256(lines.encode("utf-8")).hexdigest()}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seed", type=int, default=20261207)
@@ -159,6 +202,7 @@ def main() -> None:
         "kendalltau": kendalltau_cases(rng, 2000),
         "np_sum": np_sum_cases(rng),
         "shell_quote": shell_quote_cases(rng, 500),
+        "porter": porter_cases(),
     }
     args.out.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(args.out, {k: len(v) for k, v in out.items() if isinstance(v, list)})

@@ -1,17 +1,21 @@
 /**
  * The Python library behaviour the scores depend on, recorded from Python on adversarial inputs by
  * scripts/protocol/semantics_fixtures.py (in the history before the Python runner was removed): LoCoMo's
- * normalize_answer, json_repair, scipy's kendalltau, NumPy's sum and mean, and shlex.quote.
+ * normalize_answer, json_repair, scipy's kendalltau, NumPy's sum and mean, shlex.quote, and NLTK's Porter
+ * stemmer. The stemmer is also run over every distinct token of the pinned LoCoMo file, of which the fixture keeps
+ * a digest only (the dataset is not redistributed here), so that test needs `protocol fetch`.
  */
 
 import { describe, expect, test } from "bun:test"
+import { createHash } from "crypto"
 import { readFileSync } from "fs"
 import { join } from "path"
 import { kendallTauB } from "../../benchmarks/beam/compute-metrics"
+import { porterStem } from "../../benchmarks/locomo/porter"
 import { normalizeAnswer } from "../../benchmarks/locomo/protocol"
 import { jsonRepairLoads } from "../json-repair"
-import { shellPath } from "../official"
-import { npMean, npSum, pyFloatRepr, pyJsonDumps } from "../pycompat"
+import { ensure, shellPath } from "../official"
+import { npMean, npSum, pyFloatRepr, pyJsonDumps, pySplit } from "../pycompat"
 import { FIXTURES } from "./parity"
 
 interface Fixture {
@@ -21,6 +25,7 @@ interface Fixture {
   kendalltau: [number[], number[], string][]
   np_sum: [number[], string, string | null][]
   shell_quote: [string, string][]
+  porter: { words: [string, string][]; dataset_tokens: number; dataset_sha256: string }
 }
 
 const fixture: Fixture = JSON.parse(readFileSync(join(FIXTURES, "semantics.json"), "utf8"))
@@ -61,5 +66,31 @@ describe(`Python semantics (${versions.join(", ")})`, () => {
   test(`shlex.quote on ${fixture.shell_quote.length} paths`, () => {
     const wrong = fixture.shell_quote.filter(([text, want]) => shellPath(text) !== want)
     expect(wrong.slice(0, 10)).toEqual([])
+  })
+
+  test(`NLTK PorterStemmer on ${fixture.porter.words.length} words`, () => {
+    const wrong = fixture.porter.words.filter(([word, want]) => porterStem(word) !== want)
+    expect(wrong.slice(0, 10)).toEqual([])
+  })
+
+  test(`NLTK PorterStemmer on the ${fixture.porter.dataset_tokens} distinct tokens of LoCoMo`, () => {
+    const tokens = new Set<string>()
+    const walk = (v: unknown): void => {
+      if (typeof v === "string") for (const t of pySplit(normalizeAnswer(v))) tokens.add(t)
+      else if (v !== null && typeof v === "object") Object.values(v).forEach(walk)
+    }
+    walk(JSON.parse(readFileSync(ensure("locomo", "data/locomo10.json"), "utf8")))
+    // Python sorts strings by code point
+    const byCodePoint = (a: string, b: string) => {
+      const [x, y] = [Array.from(a), Array.from(b)]
+      for (let i = 0; i < Math.min(x.length, y.length); i++)
+        if (x[i] !== y[i]) return x[i].codePointAt(0)! - y[i].codePointAt(0)!
+      return x.length - y.length
+    }
+    const lines = [...tokens].sort(byCodePoint).map((t) => `${t}\t${porterStem(t)}\n`)
+    expect(tokens.size).toBe(fixture.porter.dataset_tokens)
+    expect(createHash("sha256").update(lines.join(""), "utf8").digest("hex")).toBe(
+      fixture.porter.dataset_sha256
+    )
   })
 })
