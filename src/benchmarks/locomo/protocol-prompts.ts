@@ -1,12 +1,10 @@
 /**
- * Text of the LoCoMo protocol runs.
+ * Text of LoCoMo runs under the LLM-judge protocol.
  *
- * SUPPORTING_CONTEXT, the JUDGE_READER_* prompt and RECHECK_SNIPPET are this harness's own. The rest is
- * upstream text at the commits pinned in pins.toml, character for character, and the protocol tests check
- * each against the text recorded from the pinned files:
- *   QA_PROMPT, QA_PROMPT_CAT_5                      task_eval/gpt_utils.py, top-level constants
- *   CAT2_SUFFIX, CAT5_TEMPLATE, CAT5_NOT_MENTIONED  task_eval/gpt_utils.py, literals in get_gpt_answers()
- *   ACCURACY_PROMPT                                 Mem0's evaluation/metrics/llm_judge.py
+ * SUPPORTING_CONTEXT and the JUDGE_READER_* prompt are this harness's own. ACCURACY_PROMPT is the judge prompt of
+ * Mem0's evaluation/metrics/llm_judge.py (Apache-2.0, https://github.com/mem0ai/mem0) at the commit pinned in
+ * pins.toml, character for character; the protocol tests check it against the text recorded from that file.
+ * Nothing here comes from LoCoMo's own scripts, which are CC BY-NC 4.0.
  */
 
 /**
@@ -26,7 +24,7 @@ places, quantities, opinions and preferences, and any change to something stated
 dates such as 'yesterday' or 'last week' against the session date. Record what a shared photo shows when it \
 adds a fact. Keep exact names, numbers and dates.`
 
-/** Reader prompt for protocol "llm_judge_mem0" only. Written for this harness. */
+/** Reader prompt. Written for this harness. */
 export const JUDGE_READER_SYSTEM = `You answer questions about a long-running conversation between two people, using only what a memory system \
 retrieved from that conversation.`
 
@@ -77,34 +75,7 @@ export const JUDGE_READER_TEMPLATE_NEUTRAL =
   "Answer from the retrieved items. If they do not contain what is asked, say that this was not mentioned in " +
   "the conversation instead of guessing."
 
-/**
- * How to re-run the authors' aggregation on the exported file. evaluation_stats.py's own __main__ block
- * hard-codes './data/locomo10_qa.json' and the model key 'gemini-pro-1.0', so its function is called with our
- * paths instead, the way the authors' evaluate_qa.py calls it.
- */
-export const RECHECK_SNIPPET = `import importlib.util as u, sys; s = u.spec_from_file_location("evaluation_stats", sys.argv[1]); m = \
-u.module_from_spec(s); s.loader.exec_module(m); m.analyze_aggr_acc(sys.argv[2], sys.argv[3], sys.argv[4], \
-sys.argv[5], sys.argv[5] + "_f1", rag=False)`
-
-export const QA_PROMPT = `
-Based on the above context, write an answer in the form of a short phrase for the following question. Answer \
-with exact words from the context whenever possible.
-
-Question: {} Short answer:
-`
-
-export const QA_PROMPT_CAT_5 = `
-Based on the above context, answer the following question.
-
-Question: {} Short answer:
-`
-
-export const CAT2_SUFFIX = ` Use DATE of CONVERSATION to answer with an approximate date.`
-
-export const CAT5_TEMPLATE = ` Select the correct answer: (a) {} (b) {}. `
-
-export const CAT5_NOT_MENTIONED = `Not mentioned in the conversation`
-
+/** Mem0's ACCURACY_PROMPT (evaluation/metrics/llm_judge.py, Apache-2.0), unchanged. */
 export const ACCURACY_PROMPT = `
 Your task is to label an answer to a question as ’CORRECT’ or ’WRONG’. You will be given the following data:
     (1) a question (posed by one user to another user), 

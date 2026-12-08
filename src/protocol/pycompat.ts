@@ -706,49 +706,6 @@ export function pyRound(x: number, n = 0): number {
   return Number(exactToFixed(x, n))
 }
 
-/** `np.rint`: round half to even. */
-export function npRint(y: number): number {
-  if (!Number.isFinite(y)) return y
-  const r = Math.round(y)
-  return Math.abs(y - Math.trunc(y)) === 0.5 ? 2 * Math.round(y / 2) : r
-}
-
-/** `round(np.float64(x), n)`, which NumPy computes as rint(x * 10**n) / 10**n, unlike Python's `round`. */
-export function npRound(x: number, n: number): number {
-  const scale = 10 ** n
-  return npRint(x * scale) / scale
-}
-
-/** NumPy's pairwise summation of a float64 array (blocks of 8 accumulators, split above 128). */
-function npPairwise(a: number[], start: number, n: number): number {
-  if (n < 8) {
-    let res = -0
-    for (let i = 0; i < n; i++) res += a[start + i]
-    return res
-  }
-  if (n <= 128) {
-    const r = a.slice(start, start + 8)
-    let i = 8
-    for (; i < n - (n % 8); i += 8) for (let j = 0; j < 8; j++) r[j] += a[start + i + j]
-    let res = r[0] + r[1] + (r[2] + r[3]) + (r[4] + r[5] + (r[6] + r[7]))
-    for (; i < n; i++) res += a[start + i]
-    return res
-  }
-  let n2 = Math.floor(n / 2)
-  n2 -= n2 % 8
-  return npPairwise(a, start, n2) + npPairwise(a, start + n2, n - n2)
-}
-
-/** `np.sum` of a 1-D float64 array (NumPy 2.x): the identity 0.0 plus the pairwise sum of all elements. */
-export function npSum(xs: number[]): number {
-  return 0 + npPairwise(xs, 0, xs.length)
-}
-
-/** `np.mean` of a 1-D float64 array. */
-export function npMean(xs: number[]): number {
-  return npSum(xs) / xs.length
-}
-
 /** `f"{x:.{n}f}"` for a float. */
 export function pyFormatFixed(x: number, n: number): string {
   if (Number.isNaN(x)) return "nan"

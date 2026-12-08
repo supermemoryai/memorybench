@@ -184,25 +184,16 @@ export function auditRun(runDir: string): AuditCheck[] {
   const varying = Object.fromEntries(
     [...skeletons].filter(([, v]) => v.size !== 1).map(([unit, v]) => [unit, v.size])
   )
-  if (bench === "locomo" && settings.protocol === "official_f1") {
-    // The authors' own QA prompt has a second form for category 5 and embeds answer options there
-    check(
-      "reader prompt: the authors' two official templates only",
-      Object.values(varying).every((n) => n <= 60),
-      pyRepr(varying)
-    )
-  } else {
-    check(
-      "reader prompt: identical for every question once context, question and date are removed",
-      !Object.keys(varying).length && noContext === 0,
-      `${pyRepr(varying)} ${noContext} without context`
-    )
-    check(
-      "reader prompt: no reference answer outside the retrieved context",
-      goldOutside === 0,
-      `${goldOutside} questions`
-    )
-  }
+  check(
+    "reader prompt: identical for every question once context, question and date are removed",
+    !Object.keys(varying).length && noContext === 0,
+    `${pyRepr(varying)} ${noContext} without context`
+  )
+  check(
+    "reader prompt: no reference answer outside the retrieved context",
+    goldOutside === 0,
+    `${goldOutside} questions`
+  )
   check(
     "reader prompt: the question's type is never named",
     typeOutside === 0,
@@ -237,7 +228,11 @@ export function auditRun(runDir: string): AuditCheck[] {
       diff === 0,
       `${diff} differ`
     )
-  } else if (bench === "locomo" && settings.protocol === "llm_judge_mem0" && judged.length) {
+  } else if (
+    bench === "locomo" &&
+    manifest.provenance?.protocol !== "official_f1" &&
+    judged.length
+  ) {
     let diff = 0
     for (const t of judged) {
       const want = pyFormat(ACCURACY_PROMPT, [], {

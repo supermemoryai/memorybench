@@ -353,7 +353,7 @@ line replays recorded runs and is skipped without `RUNS`.
 
 | Command | What it does |
 |---|---|
-| `protocol audit <run> [...]` | Mechanical checks on a finished run: ingestion carries no dataset label, each query is the question text, the reader prompt is the same for every question and holds no reference answer or type label, and for LongMemEval-S and LoCoMo the judge prompt equals the authors'. It fails LongMemEval-S runs on one point by design: 30 namespaces are named after question ids ending `_abs`, the dataset's marker for abstention questions; nothing reads the name |
+| `protocol audit <run> [...]` | Mechanical checks on a finished run: ingestion carries no dataset label, each query is the question text, the reader prompt is the same for every question and holds no reference answer or type label, and for LongMemEval-S and LoCoMo the judge prompt equals the pinned one (the authors' for LongMemEval-S, Mem0's for LoCoMo). It fails LongMemEval-S runs on one point by design: 30 namespaces are named after question ids ending `_abs`, the dataset's marker for abstention questions; nothing reads the name |
 | `protocol compare <run a> <run b>` | Two finished runs, question by question |
 
 `<run>` is a run id under `data/runs` or a run directory.
@@ -403,10 +403,16 @@ The code is under this repository's MIT license. Datasets are downloaded at run
 time and are not redistributed here. The authors' judge prompts and scoring
 functions are in this repository as TypeScript ports of their files, named in
 each port's header: `protocol-prompts.ts` in each benchmark's folder, and
-`locomo/protocol.ts` and `porter.ts`, `beam/compute-metrics.ts`,
-`atmbench/evaluate-qa.ts`, `normalizer.ts` and `memory-text.ts`,
-`longmemeval/protocol.ts`. Each source keeps its own license, recorded in the
-benchmark's `pins.toml`: LoCoMo (data and evaluation scripts) and ATM-Bench data
-are CC BY-NC 4.0; BEAM's chats are CC BY-SA 4.0 and its code MIT; ATM-Bench's
-code and LongMemEval are MIT; Mem0's judge is Apache-2.0. A run directory
-contains those datasets' questions and reference answers.
+`beam/compute-metrics.ts`, `atmbench/evaluate-qa.ts`, `normalizer.ts` and
+`memory-text.ts`, `longmemeval/protocol.ts`, and for LoCoMo the port of Mem0's
+judge in `locomo/protocol.ts`. Each source keeps its own license, recorded in
+the benchmark's `pins.toml`: BEAM's code, ATM-Bench's code and LongMemEval are
+MIT; Mem0's LoCoMo judge (prompt and judge function,
+https://github.com/mem0ai/mem0) is Apache-2.0.
+
+Nothing is ported or copied from LoCoMo's own evaluation scripts, which are
+CC BY-NC 4.0: a LoCoMo run's manifest cites them by commit and sha256 and they
+are not fetched. The datasets are not in this repository either: LoCoMo's data
+and ATM-Bench's data are CC BY-NC 4.0, and BEAM's chats are CC BY-SA 4.0. A run
+directory contains those datasets' questions and reference answers, and stays
+under their licenses.

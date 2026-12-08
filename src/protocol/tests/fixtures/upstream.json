@@ -231,41 +231,6 @@
  ],
  "locomo": [
   {
-   "source": "locomo",
-   "path": "task_eval/gpt_utils.py",
-   "sha256": "5fc977375878199735acd28fba5ae6f4d657fa0e000c0d2918a90c07b6035793",
-   "name": "QA_PROMPT",
-   "value": "\nBased on the above context, write an answer in the form of a short phrase for the following question. Answer with exact words from the context whenever possible.\n\nQuestion: {} Short answer:\n"
-  },
-  {
-   "source": "locomo",
-   "path": "task_eval/gpt_utils.py",
-   "sha256": "5fc977375878199735acd28fba5ae6f4d657fa0e000c0d2918a90c07b6035793",
-   "name": "QA_PROMPT_CAT_5",
-   "value": "\nBased on the above context, answer the following question.\n\nQuestion: {} Short answer:\n"
-  },
-  {
-   "source": "locomo",
-   "path": "task_eval/gpt_utils.py",
-   "sha256": "5fc977375878199735acd28fba5ae6f4d657fa0e000c0d2918a90c07b6035793",
-   "name": "CAT2_SUFFIX",
-   "value": " Use DATE of CONVERSATION to answer with an approximate date."
-  },
-  {
-   "source": "locomo",
-   "path": "task_eval/gpt_utils.py",
-   "sha256": "5fc977375878199735acd28fba5ae6f4d657fa0e000c0d2918a90c07b6035793",
-   "name": "CAT5_TEMPLATE",
-   "value": " Select the correct answer: (a) {} (b) {}. "
-  },
-  {
-   "source": "locomo",
-   "path": "task_eval/gpt_utils.py",
-   "sha256": "5fc977375878199735acd28fba5ae6f4d657fa0e000c0d2918a90c07b6035793",
-   "name": "CAT5_NOT_MENTIONED",
-   "value": "Not mentioned in the conversation"
-  },
-  {
    "source": "mem0_locomo_judge",
    "path": "evaluation/metrics/llm_judge.py",
    "sha256": "ac2e242f6ea0b817ba1b229ff9e5271f6846b7b8a9aefa8a5a5a81ea58df3b3c",

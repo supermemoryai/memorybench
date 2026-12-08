@@ -49,22 +49,6 @@ const WORD_ASTRAL = `[${rangesBody([ALPHA, NUMERIC], 0x10000)}]`
 const AFTER_WORD = `(?<=${WORD_BMP}|${WORD_ASTRAL})`
 const NOT_AFTER_WORD = `(?<!${WORD_BMP})(?<!${WORD_ASTRAL})`
 
-/**
- * `(?<![body])` for a class body written as `\u{X}` and `\u{X}-\u{Y}` ranges, as two lookbehinds that each hold
- * characters of one kind (see the JavaScriptCore note above).
- */
-export function notAfterClass(body: string): string {
-  const ranges: number[] = []
-  for (const m of body.matchAll(/\\u\{([0-9A-Fa-f]+)\}(?:-\\u\{([0-9A-Fa-f]+)\})?/g)) {
-    ranges.push(parseInt(m[1], 16), parseInt(m[2] ?? m[1], 16))
-  }
-  if (rangesBody([ranges]).length === 0)
-    throw new Error("notAfterClass: no ranges in the class body")
-  const parts = [rangesBody([ranges], 0, 0xffff), rangesBody([ranges], 0x10000)].filter(
-    (part) => part
-  )
-  return parts.map((part) => `(?<![${part}])`).join("")
-}
 const BOUNDARY = `(?:${AFTER_WORD}(?!${WORD})|${NOT_AFTER_WORD}(?=${WORD}))`
 
 /** Characters other than a letter's ASCII upper and lower case that IGNORECASE matches for it (CPython 3.12) */
