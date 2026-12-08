@@ -11,6 +11,8 @@ import { tmpdir } from "os"
 import { join } from "path"
 import { Orchestrator } from "../../orchestrator"
 import { logger } from "../../utils/logger"
+import { auditRun } from "../audit"
+import { compareRuns } from "../compare"
 import { openRun, readJson, StageError } from "../files"
 import { readLedger } from "../ledger"
 import { protocolFactory } from "../registry"
@@ -136,6 +138,9 @@ describe("continuing a run under a protocol", () => {
       expect(official.n_questions_restarted).toBe(1)
       const verification = verifyRun(dir, bench.aggregate.bind(bench))
       expect(verification.checks.filter((c) => !c.ok)).toEqual([])
+      // The other checks on a finished run read the orchestrator's run directory as well
+      expect(auditRun(dir).filter((c) => !c.ok)).toEqual([])
+      expect(compareRuns(dir, dir)?.length).toBeGreaterThan(0)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

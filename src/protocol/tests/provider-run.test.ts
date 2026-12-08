@@ -23,7 +23,7 @@ import { openRun, readJson } from "../files"
 import { readLedger } from "../ledger"
 import { protocolFactory } from "../registry"
 import { verifyRun } from "../verify"
-import { json, tokens } from "./fakes"
+import { FAKE_ENV, LLM_HOST, json, tokens } from "./fakes"
 import { parityLLM, VirtualTime } from "./parity"
 
 logger.setLevel("silent")
@@ -166,6 +166,64 @@ describe("a protocol benchmark with a provider's own ingest and search", () => {
       expect(manifest.memory_provider).toBe("mem0")
       expect("supermemory_api" in manifest).toBe(false)
 
+      const verification = verifyRun(dir, bench.aggregate.bind(bench), bench.rowExtras?.bind(bench))
+      expect(verification.checks.filter((c) => !c.ok)).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 120_000)
+
+  test("ATM-Bench from a settings file: one archive for every question, each item one message", async () => {
+    const { Orchestrator } = await import("../../orchestrator")
+    const root = mkdtempSync(join(tmpdir(), "provider-run-"))
+    const vt = new VirtualTime(1_800_000_000)
+    const llm = parityLLM("atm", "fake-reader")
+    const before = memory.ingested.length
+    // Settings with no table for the provider: its own ingest and search, on part of the archive
+    const settings = {
+      run: {
+        id: "mem0-atm",
+        benchmark: "atm_bench",
+        subset: { max_docs_per_unit: 150, max_questions_per_unit: 3 },
+      },
+      providers: { fake: { base_url: `https://${LLM_HOST}/v1`, api_key_env: "FAKE_LLM_KEY" } },
+      reader: { provider: "fake", model: "fake-reader", rationale: "offline test double" },
+      judge: { provider: "fake" },
+    }
+    try {
+      await new Orchestrator(root).run({
+        provider: "mem0",
+        benchmark: "atmbench",
+        judgeModel: "official",
+        runId: "mem0-atm",
+        settings,
+        concurrency: { default: 1 },
+        runtime: {
+          env: FAKE_ENV,
+          sleep: vt.sleep,
+          clock: vt.time,
+          log: () => {},
+          fetch: async (url, init) =>
+            llm.handle({
+              method: init.method ?? "GET",
+              url: new URL(url),
+              body: typeof init.body === "string" ? JSON.parse(init.body) : {},
+            }),
+        },
+      })
+      const dir = join(root, "mem0-atm")
+      const plan = openRun(dir).plan()
+      const ingested = memory.ingested.slice(before)
+      expect(plan.units.length).toBe(1)
+      expect(ingested.map((i) => i.sessionId)).toEqual(plan.units[0].docs.map((d: any) => d.id))
+      expect(ingested.every((i) => i.roles.length === 1)).toBe(true)
+      // The checkpoint stays small: the archive's record is the container's own file, not copied per question
+      const checkpoint = await Bun.file(join(dir, "checkpoint.json")).text()
+      expect(checkpoint.length).toBeLessThan(20_000)
+      const report = readJson(join(dir, "report.json"))
+      expect(report.official.n_questions).toBe(3)
+      expect(report.official.is_subset).toBe(true)
+      const bench = protocolFactory("atm_bench")({})
       const verification = verifyRun(dir, bench.aggregate.bind(bench), bench.rowExtras?.bind(bench))
       expect(verification.checks.filter((c) => !c.ok)).toEqual([])
     } finally {
