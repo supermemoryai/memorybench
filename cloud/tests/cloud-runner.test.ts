@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "os"
 import { join, resolve } from "path"
 import { R2RunSyncClient } from "../container/r2-sync.ts"
+import { resolveOpenAICompatibleConfig } from "../../src/orchestrator/protocol.ts"
 import {
   buildRunCliArgs,
   createContainerApp,
@@ -155,6 +156,25 @@ describe("cloud runner CLI argument construction", () => {
     expect(inferBenchmarkFromConfig("nonexistent/longmemeval/custom.toml", repoRoot)).toBe(
       "longmemeval"
     )
+  })
+
+  test("supports OpenRouter when configured and falls back to direct OPENAI_API_KEY", () => {
+    const pcfg = {
+      base_url: "https://openrouter.ai/api/v1",
+      api_key_env: "OPENROUTER_API_KEY",
+      model_prefix: "openai/",
+    }
+    expect(resolveOpenAICompatibleConfig(pcfg, { OPENROUTER_API_KEY: "or-key" })).toEqual({
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: "or-key",
+      modelPrefix: "openai/",
+    })
+    expect(resolveOpenAICompatibleConfig(pcfg, { OPENAI_API_KEY: "oa-key" })).toEqual({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "oa-key",
+      modelPrefix: "",
+    })
+    expect(() => resolveOpenAICompatibleConfig(pcfg, {})).toThrow("OPENROUTER_API_KEY")
   })
 })
 

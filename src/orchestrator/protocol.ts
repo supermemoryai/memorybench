@@ -234,12 +234,13 @@ export class ProtocolContext {
           rpm: pcfg.rpm ?? null,
         })
       } else if (kind === "openai_compatible") {
+        const resolved = resolveOpenAICompatibleConfig(pcfg, this.env)
         client = new OpenAICompatibleClient(this.transport, {
           name,
-          baseUrl: pcfg.base_url,
-          apiKey: this.secret(pcfg.api_key_env),
+          baseUrl: resolved.baseUrl,
+          apiKey: resolved.apiKey,
           rpm: pcfg.rpm ?? null,
-          modelPrefix: pcfg.model_prefix ?? "",
+          modelPrefix: resolved.modelPrefix,
         })
       } else {
         throw new StageError(`unknown provider type '${kind}'`)
@@ -953,4 +954,30 @@ export class ProtocolContext {
       scores.official_format_export = this.hooks.exportOfficial(this.dir, traces)
     return scores
   }
+}
+
+export function resolveOpenAICompatibleConfig(
+  pcfg: { base_url?: string; api_key_env: string; model_prefix?: string },
+  env: Record<string, string | undefined>
+): { baseUrl: string; apiKey: string; modelPrefix: string } {
+  const configuredKey = env[pcfg.api_key_env]
+  if (configuredKey) {
+    return {
+      baseUrl: pcfg.base_url ?? "https://api.openai.com/v1",
+      apiKey: configuredKey,
+      modelPrefix: pcfg.model_prefix ?? "",
+    }
+  }
+  if (
+    pcfg.api_key_env === "OPENROUTER_API_KEY" &&
+    (pcfg.model_prefix ?? "") === "openai/" &&
+    env.OPENAI_API_KEY
+  ) {
+    return {
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: env.OPENAI_API_KEY,
+      modelPrefix: "",
+    }
+  }
+  throw new StageError(`environment variable ${pcfg.api_key_env} is not set`)
 }
