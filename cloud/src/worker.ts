@@ -70,6 +70,23 @@ function isInternalAuthorized(request: Request, env: WorkerEnv): boolean {
   return constantTimeEqual(supplied, expected)
 }
 
+export function toContainerCallbackOrigin(origin: string): string {
+  try {
+    const parsed = new URL(origin)
+    if (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "::1"
+    ) {
+      parsed.hostname = "host.docker.internal"
+      return parsed.origin
+    }
+  } catch {
+    // Keep invalid/non-URL origins unchanged so callers see the original error.
+  }
+  return origin
+}
+
 export class MemoryBenchContainer extends Container<WorkerEnv> {
   defaultPort = 8080
   sleepAfter = "15m"
@@ -101,7 +118,7 @@ export class MemoryBenchContainer extends Container<WorkerEnv> {
     await this.startAndWaitForPorts()
     const payload: ContainerStartPayload = {
       request: isResume ? { ...record.request, force: false } : record.request,
-      callbackOrigin,
+      callbackOrigin: toContainerCallbackOrigin(callbackOrigin),
       internalSecret: this.env.INTERNAL_SECRET,
       runtimeEnv: runtimeSecretsFromEnv(this.env),
     }

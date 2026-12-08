@@ -71,7 +71,7 @@ export const App = Cloudflare.Worker(
         RUNNER: Cloudflare.Container<MemoryBenchContainer>("MemoryBenchContainer", {
           className: "MemoryBenchContainer",
           context: "..",
-          dockerfile: "Dockerfile",
+          dockerfile: "../Dockerfile",
           instanceType,
           maxInstances,
           publish: { repository: "memorybench-runner" },

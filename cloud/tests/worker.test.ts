@@ -35,7 +35,7 @@ mock.module("@cloudflare/containers", () => {
   }
 })
 
-const { default: worker } = await import("../src/worker.ts")
+const { default: worker, toContainerCallbackOrigin } = await import("../src/worker.ts")
 
 function createFakeR2() {
   const objects = new Map<string, { data: Uint8Array; contentType: string }>()
@@ -253,5 +253,17 @@ describe("Cloudflare Worker routes", () => {
       env
     )
     expect(await runsRes.json()).toEqual({ runs: ["run-1"] })
+  })
+
+  test("toContainerCallbackOrigin rewrites loopback origins for local Docker dev", () => {
+    expect(toContainerCallbackOrigin("http://localhost:1337")).toBe(
+      "http://host.docker.internal:1337"
+    )
+    expect(toContainerCallbackOrigin("http://127.0.0.1:8787")).toBe(
+      "http://host.docker.internal:8787"
+    )
+    expect(toContainerCallbackOrigin("https://runner.example.com")).toBe(
+      "https://runner.example.com"
+    )
   })
 })

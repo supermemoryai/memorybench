@@ -3,7 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "os"
 import { join, resolve } from "path"
 import { R2RunSyncClient } from "../container/r2-sync.ts"
-import { buildRunCliArgs, createContainerApp, sourcesForBenchmark } from "../container/server.ts"
+import {
+  buildRunCliArgs,
+  createContainerApp,
+  inferBenchmarkFromConfig,
+  sourcesForBenchmark,
+} from "../container/server.ts"
 import type { ContainerStartPayload, RunProgress } from "../src/types.ts"
 
 const tempDirs: string[] = []
@@ -137,6 +142,19 @@ describe("cloud runner CLI argument construction", () => {
     expect(sourcesForBenchmark("beam")).toEqual(["beam_code", "beam_chats"])
     expect(sourcesForBenchmark("atmbench")).toEqual(["atm_code", "atm_data"])
     expect(sourcesForBenchmark("convomem")).toEqual([])
+  })
+
+  test("infers benchmark name from TOML config when benchmark field is omitted", () => {
+    const repoRoot = resolve(import.meta.dir, "..", "..")
+    expect(inferBenchmarkFromConfig("src/benchmarks/locomo/configs/locomo.toml", repoRoot)).toBe(
+      "locomo"
+    )
+    expect(inferBenchmarkFromConfig("src/benchmarks/beam/configs/beam100k.toml", repoRoot)).toBe(
+      "beam"
+    )
+    expect(inferBenchmarkFromConfig("nonexistent/longmemeval/custom.toml", repoRoot)).toBe(
+      "longmemeval"
+    )
   })
 })
 

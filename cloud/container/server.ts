@@ -22,6 +22,25 @@ export function sourcesForBenchmark(benchmark: string): string[] {
   return BENCHMARK_PIN_SOURCES[benchmark] ?? []
 }
 
+export function inferBenchmarkFromConfig(configPath: string | undefined, repoRoot: string): string {
+  if (!configPath) return ""
+  const full = resolve(repoRoot, configPath)
+  if (existsSync(full)) {
+    try {
+      const content = readFileSync(full, "utf8")
+      const match = content.match(/^\s*benchmark\s*=\s*["']([^"']+)["']/m)
+      if (match?.[1]) return match[1].trim().toLowerCase()
+    } catch {
+      // Fall through to path heuristic.
+    }
+  }
+  const lower = configPath.toLowerCase()
+  for (const name of Object.keys(BENCHMARK_PIN_SOURCES)) {
+    if (lower.includes(name)) return name
+  }
+  return ""
+}
+
 export function buildRunCliArgs(req: RunRequest, runsDir: string): string[] {
   const args = ["run", "--runs-dir", runsDir, "-r", req.runId]
   if (req.provider) args.push("-p", req.provider)
@@ -138,6 +157,10 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
   async function flushSync(): Promise<void> {
     if (!activeSync || !activeRunDir || !progress) return
     try {
+      if (!existsSync(activeRunDir) && progress.logTail.length > 0) {
+        mkdirSync(activeRunDir, { recursive: true })
+        writeFileSync(join(activeRunDir, "runner.log"), `${progress.logTail.join("\n")}\n`, "utf8")
+      }
       const uploaded = await activeSync.syncRunDir(activeRunDir)
       progress.syncedFiles += uploaded
       progress.lastSyncAt = new Date().toISOString()
@@ -187,7 +210,9 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         appendLog(`[cloud] restored ${restored} file(s) from R2`, logPath)
       }
 
-      const pinSources = options.skipDatasetFetch ? [] : sourcesForBenchmark(request.benchmark)
+      const resolvedBenchmark =
+        request.benchmark || inferBenchmarkFromConfig(request.config, repoRoot)
+      const pinSources = options.skipDatasetFetch ? [] : sourcesForBenchmark(resolvedBenchmark)
       if (pinSources.length > 0) {
         progress.status = "fetching"
         progress.updatedAt = new Date().toISOString()

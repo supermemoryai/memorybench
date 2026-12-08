@@ -28,6 +28,8 @@ function contentTypeFor(relPath: string): string {
   return "application/octet-stream"
 }
 
+const CONTROL_FILES = new Set(["record.json", "status.json"])
+
 function isSafeRelPath(relPath: string): boolean {
   if (!relPath || relPath.startsWith("/") || relPath.includes("\\")) return false
   return !relPath.split("/").some((part) => part === "" || part === "." || part === "..")
@@ -77,7 +79,7 @@ export class R2RunSyncClient {
     const rootResolved = resolve(runDir)
     let restored = 0
     for (const relPath of files) {
-      if (!isSafeRelPath(relPath)) continue
+      if (!isSafeRelPath(relPath) || CONTROL_FILES.has(relPath)) continue
       const target = resolve(rootResolved, relPath)
       if (!target.startsWith(rootResolved + sep)) continue
       const fileRes = await this.fetchFn(`${this.baseUrl}/files/${encodeURI(relPath)}`, {
