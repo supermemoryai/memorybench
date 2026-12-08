@@ -164,7 +164,7 @@ const READER_PROMPTS = ["ours", "neutral", "authors"]
  * of config.py (fallback model, fallback threshold, max tokens; the temperature is inherited from OPENAI_CONFIG
  * of global_config.py and is sent only to models outside the gpt-5 and o-series families), and the defaults of
  * evaluate_qa.py's `--judge-max-retries` and joint_accuracy.py's `--k-values`. The tests check them against
- * the pinned files.
+ * the values the Python adapter read from the pinned files.
  */
 const EVALUATOR_LLM_JUDGE = {
   fallback_model: "gpt-4o-mini",
@@ -471,8 +471,7 @@ export class AtmBenchProtocol implements BenchmarkProtocol {
       official_protocol: {
         metric:
           "QS: number = exact match after normalisation, list_recall = Jaccard, open_end = LLM judge",
-        scoring:
-          "run_atm() from the pinned evaluate_qa.py, called unmodified on one question at a time",
+        scoring: "run_atm() of the pinned evaluate_qa.py, ported, on one question at a time",
         aggregation:
           "summarize_atm() from the pinned evaluate_qa.py: mean over all questions, and per question type",
         evaluation_command_flags: this.officialEvalArgv,
@@ -484,8 +483,8 @@ export class AtmBenchProtocol implements BenchmarkProtocol {
         judge_prompt_sha256: sha256Text(LLM_JUDGE_PROMPT),
         judge_api:
           "OpenAI Responses API; the body sent is exactly what the authors' client passes to responses.create",
-        judge_request_built_by_official_code: this.judgeRequest(this.officialJudgeModel),
-        judge_fallback_request_built_by_official_code: this.judgeRequest(
+        judge_request_as_official_code_builds_it: this.judgeRequest(this.officialJudgeModel),
+        judge_fallback_request_as_official_code_builds_it: this.judgeRequest(
           this.judgeConfig.fallback_model
         ),
         label_rule: "parse_judge_response(); correct when str(accuracy).lower() == 'true'",

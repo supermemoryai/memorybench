@@ -3,7 +3,7 @@
  *
  * SUPPORTING_CONTEXT, READER_SYSTEM, READER_TEMPLATE and NEUTRAL_TAIL are this harness's own. The rest is
  * upstream text at the commit pinned in pins.toml, character for character, and the protocol tests check
- * each against the pinned files:
+ * each against the text recorded from the pinned files:
  *   JUDGE_PROMPT                         src/prompts.py, unified_llm_judge_base_prompt
  *   EQUIVALENCE_SYSTEM, equivalenceUser  src/evaluation/compute_metrics.py, literals in llm_equivalence()
  */

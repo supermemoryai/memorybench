@@ -356,7 +356,7 @@
    "files": {
     "freeze.json": "d03a7ff863e62c5e",
     "ingest/archive.json": "eaadd170153c5049",
-    "manifest.json": "8639d28062be05fe",
+    "manifest.json": "ff61722a00b66450",
     "official/eval/llm_judge_gpt-5-mini.json": "b99191e9b45b21a8",
     "official/ground_truth_subset.json": "613b78389bdba514",
     "official/predictions.jsonl": "ba575b5f198024f5",
@@ -402,7 +402,7 @@
     "questions/f05d1f2b-5b05-4386-8f32-1c0545cd1763.json": "7d5c5975d759bd4c",
     "questions/f37d8c46-65c5-4f09-a376-77db8a48f0dd.json": "5111b8dae96d41e5",
     "questions/ffb30df6-4265-44db-8bf4-edc6e3745445.json": "6112309d1bf38723",
-    "report/index.html": "49be287332dfe6b8",
+    "report/index.html": "cabd5473753729b0",
     "report/q/0120cf15-4165-4195-aca8-175773c28585.html": "92ac19bf8d86e396",
     "report/q/03b5f724-cd73-4aaa-9105-11feebfd826d.html": "fbebd1ceba5aab37",
     "report/q/0f49a8fe-59a7-4c8b-abf0-cb3ee6671db4.html": "148335f7f9ddf34c",
@@ -935,7 +935,7 @@
    "files_order": {
     "freeze.json": "0d8f18f99936e9d7",
     "ingest/archive.json": "295bfb811052b2eb",
-    "manifest.json": "1012faef194a438a",
+    "manifest.json": "48756153df342661",
     "official/eval/llm_judge_gpt-5-mini.json": "38215419b399e935",
     "official/ground_truth_subset.json": "b6679f2b0064219b",
     "official/retrieval_recall_details.json": "e6dfb6de86481a93",
@@ -2089,7 +2089,7 @@
    },
    "clock_after": 1800001196.71875,
    "files": {
-    "manifest.json": "b0a79cc57b407e9b",
+    "manifest.json": "669ebb40f938c5d2",
     "official/eval/llm_judge_gpt-5-mini.json": "a5b2a6e835607ac4",
     "official/ground_truth_subset.json": "613b78389bdba514",
     "official/predictions.jsonl": "145a5d95392e3961",
@@ -2135,7 +2135,7 @@
     "questions/f05d1f2b-5b05-4386-8f32-1c0545cd1763.json": "4217c71c31903f59",
     "questions/f37d8c46-65c5-4f09-a376-77db8a48f0dd.json": "ce4e66fe67568b0d",
     "questions/ffb30df6-4265-44db-8bf4-edc6e3745445.json": "f4188d74d3d282d6",
-    "report/index.html": "1b649c9e8804bc66",
+    "report/index.html": "c0146a713e9f5335",
     "report/q/0120cf15-4165-4195-aca8-175773c28585.html": "b023cde90961949a",
     "report/q/03b5f724-cd73-4aaa-9105-11feebfd826d.html": "e824a3777de55735",
     "report/q/0f49a8fe-59a7-4c8b-abf0-cb3ee6671db4.html": "20f8b6ad73d96cf4",
@@ -2287,7 +2287,7 @@
     "a901ffd8b4180dfb"
    ],
    "files_order": {
-    "manifest.json": "9c0620a3b9759267",
+    "manifest.json": "55cab3ba183c4955",
     "official/eval/llm_judge_gpt-5-mini.json": "4c99954755597d4b",
     "official/ground_truth_subset.json": "b6679f2b0064219b",
     "official/retrieval_recall_details.json": "e6dfb6de86481a93",
@@ -3062,7 +3062,7 @@
    },
    "clock_after": 1800001196.71875,
    "files": {
-    "manifest.json": "51a7f82318bce72b",
+    "manifest.json": "9f4d96ed93c1a23f",
     "official/eval/llm_judge_gpt-5-mini.json": "b99191e9b45b21a8",
     "official/ground_truth_subset.json": "613b78389bdba514",
     "official/predictions.jsonl": "ba575b5f198024f5",
@@ -3108,7 +3108,7 @@
     "questions/f05d1f2b-5b05-4386-8f32-1c0545cd1763.json": "f92d776b5c851026",
     "questions/f37d8c46-65c5-4f09-a376-77db8a48f0dd.json": "4f7406d64b83534f",
     "questions/ffb30df6-4265-44db-8bf4-edc6e3745445.json": "7b536207af7b2e2c",
-    "report/index.html": "cb0aef06101875f6",
+    "report/index.html": "5a9d2a5fced672dc",
     "report/q/0120cf15-4165-4195-aca8-175773c28585.html": "922e6299243e3569",
     "report/q/03b5f724-cd73-4aaa-9105-11feebfd826d.html": "b0466eb887cf3926",
     "report/q/0f49a8fe-59a7-4c8b-abf0-cb3ee6671db4.html": "1685a71e3a301a1c",
@@ -3257,7 +3257,7 @@
     "58a05b2f3d17997c"
    ],
    "files_order": {
-    "manifest.json": "9c0620a3b9759267",
+    "manifest.json": "55cab3ba183c4955",
     "official/eval/llm_judge_gpt-5-mini.json": "38215419b399e935",
     "official/ground_truth_subset.json": "b6679f2b0064219b",
     "official/retrieval_recall_details.json": "e6dfb6de86481a93",
@@ -3900,7 +3900,7 @@
    "files": {
     "freeze.json": "1b393f61d8aa4b54",
     "ingest/archive.json": "18fe94d9fc9e535f",
-    "manifest.json": "596a4930d29d4e4a",
+    "manifest.json": "eb2bd3eed94f80b1",
     "plan.json": "b7639d9e0acaf53b",
     "questions/0120cf15-4165-4195-aca8-175773c28585.json": "f011a3ed003cc383",
     "questions/03b5f724-cd73-4aaa-9105-11feebfd826d.json": "204436a291cdf380",
@@ -4113,7 +4113,7 @@
    "files_order": {
     "freeze.json": "0d8f18f99936e9d7",
     "ingest/archive.json": "2032dce5aff17733",
-    "manifest.json": "2f947c2b5246eb16",
+    "manifest.json": "72dbd34fed1bca4e",
     "plan.json": "614a0cd47c375c0c",
     "questions/0120cf15-4165-4195-aca8-175773c28585.json": "aad0c345e8a09a8e",
     "questions/03b5f724-cd73-4aaa-9105-11feebfd826d.json": "28ba6bfbd4cd7742",

@@ -39,11 +39,67 @@
    "yes, same event"
   ],
   "atm_bench": [
-   "{\"score\": 1}",
-   "{\"score\": 0}",
-   "1",
-   "0",
-   "```json\n{\"score\": 1}\n```"
+   "{\"explanation\": \"The prediction matches.\", \"accuracy\": \"true\"}",
+   "{\"accuracy\": false, \"explanation\": \"Different date.\"}",
+   "```json\n{\"explanation\": \"ok\", \"accuracy\": true}\n```",
+   "The prediction is correct.",
+   "No: the numbers differ.",
+   "\"accuracy\": false because the time differs",
+   "{\"accuracy\": \"TRUE\", \"explanation\": {\"steps\": [1, 2.5, \"x\"]}}",
+   "{\"accuracy\": null}",
+   "{\"verdict\": \"yes\"}",
+   "",
+   "   ",
+   "",
+   [
+    "",
+    {
+     "output": [
+      {
+       "type": "message",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "  {\"accuracy\": true, \"explanation\": \"from output items\"}  "
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   [
+    "",
+    {
+     "output": [
+      {
+       "type": "message",
+       "content": [
+        {
+         "type": "refusal",
+         "refusal": "I can't help with that."
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   [
+    "",
+    {
+     "output": [
+      {
+       "type": "refusal",
+       "refusal": [
+        "Refused",
+        " (code 429) "
+       ]
+      },
+      "junk",
+      7
+     ]
+    }
+   ],
+   "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü accurate éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
   ]
  },
  "cases": [
@@ -123,7 +179,7 @@
      },
      "retrieval_query": "the bare question",
      "post_processing": "response.strip(); category 5 through get_cat_5_answer() from the pinned gpt_utils.py",
-     "scoring": "eval_question_answering() from the pinned evaluation.py, executed unmodified; round(score, 3) as in evaluate_qa.py",
+     "scoring": "eval_question_answering() of the pinned evaluation.py, ported; round(score, 3) as in evaluate_qa.py",
      "aggregation": "evaluation_stats.analyze_aggr_acc: per-category mean; overall = sum of scores / all questions, category 5 included"
     },
     "necessities": [
@@ -2374,7 +2430,7 @@
      },
      "retrieval_query": "the bare question",
      "post_processing": "response.strip(); category 5 through get_cat_5_answer() from the pinned gpt_utils.py",
-     "scoring": "eval_question_answering() from the pinned evaluation.py, executed unmodified; round(score, 3) as in evaluate_qa.py",
+     "scoring": "eval_question_answering() of the pinned evaluation.py, ported; round(score, 3) as in evaluate_qa.py",
      "aggregation": "evaluation_stats.analyze_aggr_acc: per-category mean; overall = sum of scores / all questions, category 5 included"
     },
     "necessities": [
@@ -2433,7 +2489,7 @@
       }
      ],
      "questions": "categories 1-4 only (1,540); category 5 is not asked, as evals.py and llm_judge.py skip it",
-     "judge": "evaluate_llm_judge() from the pinned llm_judge.py, executed unmodified",
+     "judge": "evaluate_llm_judge() of the pinned llm_judge.py, ported",
      "judge_model": "gpt-4o-mini",
      "judge_model_note": "an alias, as in the pinned file; each call records the model name and system fingerprint the provider returned, which through a router is the alias and not a dated snapshot",
      "judge_params": {
@@ -4253,7 +4309,7 @@
      },
      "retrieval_query": "the bare question",
      "post_processing": "response.strip(); category 5 through get_cat_5_answer() from the pinned gpt_utils.py",
-     "scoring": "eval_question_answering() from the pinned evaluation.py, executed unmodified; round(score, 3) as in evaluate_qa.py",
+     "scoring": "eval_question_answering() of the pinned evaluation.py, ported; round(score, 3) as in evaluate_qa.py",
      "aggregation": "evaluation_stats.analyze_aggr_acc: per-category mean; overall = sum of scores / all questions, category 5 included"
     },
     "necessities": [
@@ -4312,7 +4368,7 @@
       }
      ],
      "questions": "categories 1-4 only (1,540); category 5 is not asked, as evals.py and llm_judge.py skip it",
-     "judge": "evaluate_llm_judge() from the pinned llm_judge.py, executed unmodified",
+     "judge": "evaluate_llm_judge() of the pinned llm_judge.py, ported",
      "judge_model": "gpt-4o-mini",
      "judge_model_note": "an alias, as in the pinned file; each call records the model name and system fingerprint the provider returned, which through a router is the alias and not a dated snapshot",
      "judge_params": {
@@ -6133,7 +6189,7 @@
      },
      "retrieval_query": "the bare question",
      "post_processing": "response.strip(); category 5 through get_cat_5_answer() from the pinned gpt_utils.py",
-     "scoring": "eval_question_answering() from the pinned evaluation.py, executed unmodified; round(score, 3) as in evaluate_qa.py",
+     "scoring": "eval_question_answering() of the pinned evaluation.py, ported; round(score, 3) as in evaluate_qa.py",
      "aggregation": "evaluation_stats.analyze_aggr_acc: per-category mean; overall = sum of scores / all questions, category 5 included"
     },
     "necessities": [
@@ -6192,7 +6248,7 @@
       }
      ],
      "questions": "categories 1-4 only (1,540); category 5 is not asked, as evals.py and llm_judge.py skip it",
-     "judge": "evaluate_llm_judge() from the pinned llm_judge.py, executed unmodified",
+     "judge": "evaluate_llm_judge() of the pinned llm_judge.py, ported",
      "judge_model": "gpt-4o-mini",
      "judge_model_note": "an alias, as in the pinned file; each call records the model name and system fingerprint the provider returned, which through a router is the alias and not a dated snapshot",
      "judge_params": {

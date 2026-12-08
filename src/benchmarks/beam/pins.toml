@@ -1,5 +1,6 @@
 # BEAM (Tavakoli et al., arXiv 2510.27246, ICLR 2026): every upstream file the adapter depends on.
-# Nothing is copied into this repository. Code is MIT; the chats and probing questions are CC BY-SA 4.0.
+# The chats and probing questions are not copied into this repository; the judge prompt and scoring are ported in
+# protocol-prompts.ts and compute-metrics.ts. Code is MIT; the chats and probing questions are CC BY-SA 4.0.
 #
 # Why this commit: b2da22e (2026-08-31, "Fixed evaluation scoring bug") is the authors' current evaluator.
 # It changed two things in the scoring path, so numbers produced before and after it are not comparable:

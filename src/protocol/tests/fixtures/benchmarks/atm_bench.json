@@ -268,7 +268,7 @@
     "question_set": "full",
     "official_protocol": {
      "metric": "QS: number = exact match after normalisation, list_recall = Jaccard, open_end = LLM judge",
-     "scoring": "run_atm() from the pinned evaluate_qa.py, called unmodified on one question at a time",
+     "scoring": "run_atm() of the pinned evaluate_qa.py, ported, on one question at a time",
      "aggregation": "summarize_atm() from the pinned evaluate_qa.py: mean over all questions, and per question type",
      "evaluation_command_flags": [
       "--metrics",
@@ -288,14 +288,14 @@
      "judge_prompt": "build_judge_prompt() with LLM_JUDGE_PROMPT from the pinned config.py",
      "judge_prompt_sha256": "d5669b9effea50bad2abbed3e141a4710a1731d1cccc93c211a06560448a2210",
      "judge_api": "OpenAI Responses API; the body sent is exactly what the authors' client passes to responses.create",
-     "judge_request_built_by_official_code": {
+     "judge_request_as_official_code_builds_it": {
       "model": "gpt-5-mini",
       "reasoning": {
        "effort": "minimal"
       },
       "max_output_tokens": 600
      },
-     "judge_fallback_request_built_by_official_code": {
+     "judge_fallback_request_as_official_code_builds_it": {
       "model": "gpt-4o-mini",
       "reasoning": {
        "effort": "minimal"
@@ -1638,7 +1638,7 @@
     "question_set": "hard",
     "official_protocol": {
      "metric": "QS: number = exact match after normalisation, list_recall = Jaccard, open_end = LLM judge",
-     "scoring": "run_atm() from the pinned evaluate_qa.py, called unmodified on one question at a time",
+     "scoring": "run_atm() of the pinned evaluate_qa.py, ported, on one question at a time",
      "aggregation": "summarize_atm() from the pinned evaluate_qa.py: mean over all questions, and per question type",
      "evaluation_command_flags": [
       "--metrics",
@@ -1658,14 +1658,14 @@
      "judge_prompt": "build_judge_prompt() with LLM_JUDGE_PROMPT from the pinned config.py",
      "judge_prompt_sha256": "d5669b9effea50bad2abbed3e141a4710a1731d1cccc93c211a06560448a2210",
      "judge_api": "OpenAI Responses API; the body sent is exactly what the authors' client passes to responses.create",
-     "judge_request_built_by_official_code": {
+     "judge_request_as_official_code_builds_it": {
       "model": "gpt-5-mini",
       "reasoning": {
        "effort": "minimal"
       },
       "max_output_tokens": 600
      },
-     "judge_fallback_request_built_by_official_code": {
+     "judge_fallback_request_as_official_code_builds_it": {
       "model": "gpt-4o-mini",
       "reasoning": {
        "effort": "minimal"
@@ -2028,7 +2028,7 @@
     "question_set": "full",
     "official_protocol": {
      "metric": "QS: number = exact match after normalisation, list_recall = Jaccard, open_end = LLM judge",
-     "scoring": "run_atm() from the pinned evaluate_qa.py, called unmodified on one question at a time",
+     "scoring": "run_atm() of the pinned evaluate_qa.py, ported, on one question at a time",
      "aggregation": "summarize_atm() from the pinned evaluate_qa.py: mean over all questions, and per question type",
      "evaluation_command_flags": [
       "--metrics",
@@ -2048,14 +2048,14 @@
      "judge_prompt": "build_judge_prompt() with LLM_JUDGE_PROMPT from the pinned config.py",
      "judge_prompt_sha256": "d5669b9effea50bad2abbed3e141a4710a1731d1cccc93c211a06560448a2210",
      "judge_api": "OpenAI Responses API; the body sent is exactly what the authors' client passes to responses.create",
-     "judge_request_built_by_official_code": {
+     "judge_request_as_official_code_builds_it": {
       "model": "gpt-5-mini",
       "reasoning": {
        "effort": "minimal"
       },
       "max_output_tokens": 600
      },
-     "judge_fallback_request_built_by_official_code": {
+     "judge_fallback_request_as_official_code_builds_it": {
       "model": "gpt-4o-mini",
       "reasoning": {
        "effort": "minimal"
@@ -3401,7 +3401,7 @@
     "question_set": "hard",
     "official_protocol": {
      "metric": "QS: number = exact match after normalisation, list_recall = Jaccard, open_end = LLM judge",
-     "scoring": "run_atm() from the pinned evaluate_qa.py, called unmodified on one question at a time",
+     "scoring": "run_atm() of the pinned evaluate_qa.py, ported, on one question at a time",
      "aggregation": "summarize_atm() from the pinned evaluate_qa.py: mean over all questions, and per question type",
      "evaluation_command_flags": [
       "--metrics",
@@ -3421,14 +3421,14 @@
      "judge_prompt": "build_judge_prompt() with LLM_JUDGE_PROMPT from the pinned config.py",
      "judge_prompt_sha256": "d5669b9effea50bad2abbed3e141a4710a1731d1cccc93c211a06560448a2210",
      "judge_api": "OpenAI Responses API; the body sent is exactly what the authors' client passes to responses.create",
-     "judge_request_built_by_official_code": {
+     "judge_request_as_official_code_builds_it": {
       "model": "gpt-5-mini",
       "reasoning": {
        "effort": "minimal"
       },
       "max_output_tokens": 600
      },
-     "judge_fallback_request_built_by_official_code": {
+     "judge_fallback_request_as_official_code_builds_it": {
       "model": "gpt-4o-mini",
       "reasoning": {
        "effort": "minimal"

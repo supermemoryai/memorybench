@@ -1,6 +1,7 @@
 # Every upstream file the LoCoMo adapter depends on: where it comes from, the exact commit, and the sha256 it must
-# have. `protocol fetch` downloads them into data/protocol/cache/ and refuses any file whose hash differs. Nothing
-# upstream is copied into this repository; datasets and official scripts keep their own licenses.
+# have. `protocol fetch` downloads them into data/protocol/cache/ and refuses any file whose hash differs. The dataset
+# is not copied into this repository; the prompts and scoring of the official scripts are ported in protocol.ts,
+# protocol-prompts.ts, porter.ts and word-chars.ts. Datasets and official scripts keep their own licenses.
 
 [sources.locomo]
 repo = "https://github.com/snap-research/locomo"

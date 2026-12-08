@@ -1,6 +1,7 @@
 # Every upstream file the LongMemEval-S adapter depends on: where it comes from, the exact commit, and the sha256 it must
-# have. `protocol fetch` downloads them into data/protocol/cache/ and refuses any file whose hash differs. Nothing
-# upstream is copied into this repository; datasets and official scripts keep their own licenses.
+# have. `protocol fetch` downloads them into data/protocol/cache/ and refuses any file whose hash differs. The dataset
+# is not copied into this repository; the judge prompts and aggregation of the official scripts are ported in
+# protocol.ts and protocol-prompts.ts. Datasets and official scripts keep their own licenses.
 
 [sources.longmemeval_code]
 repo = "https://github.com/xiaowu0162/LongMemEval"

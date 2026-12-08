@@ -3,7 +3,7 @@
  *
  * SUPPORTING_CONTEXT, the JUDGE_READER_* prompt and RECHECK_SNIPPET are this harness's own. The rest is
  * upstream text at the commits pinned in pins.toml, character for character, and the protocol tests check
- * each against the pinned files:
+ * each against the text recorded from the pinned files:
  *   QA_PROMPT, QA_PROMPT_CAT_5                      task_eval/gpt_utils.py, top-level constants
  *   CAT2_SUFFIX, CAT5_TEMPLATE, CAT5_NOT_MENTIONED  task_eval/gpt_utils.py, literals in get_gpt_answers()
  *   ACCURACY_PROMPT                                 Mem0's evaluation/metrics/llm_judge.py

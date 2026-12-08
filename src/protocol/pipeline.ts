@@ -33,7 +33,7 @@ import { formatContext, formatProfile, type ContextOptions } from "./context"
 import { Ledger, canonical, sha256Text } from "./ledger"
 import { AnthropicClient, OpenAICompatibleClient, type ModelClient } from "./llm"
 import { REPO, SRC } from "./official"
-import { pyEqual, pyJsonDumps, pyJsonLoads, pyLen, pyRepr } from "./pycompat"
+import { pyDict, pyEqual, pyJsonDumps, pyJsonLoads, pyLen, pyRepr } from "./pycompat"
 import { truthy } from "./context"
 import { CallFailed, Transport, realSleep, type Fetch, type Sleep } from "./transport"
 
@@ -972,14 +972,17 @@ export class ProtocolRun {
     const path = join(this.dir, "freeze.json")
     if (existsSync(path)) return
     const plan = this.readPlan()
-    const units: Record<string, unknown> = {}
+    const units: [string, unknown][] = []
     for (const pu of plan.units) {
       const recPath = this.ingestPath(pu.key)
       const rec = existsSync(recPath) ? readJson(recPath) : {}
       if (!rec.ready || Object.keys(rec.ready.docs).length !== pu.docs.length) {
         throw new StageError(`${pu.key} is not fully processed; run \`await\``)
       }
-      units[pu.key] = { namespace: pu.namespace, documents: pu.docs.length, ready_at: rec.ready.at }
+      units.push([
+        pu.key,
+        { namespace: pu.namespace, documents: pu.docs.length, ready_at: rec.ready.at },
+      ])
     }
     writeJson(path, {
       frozen_at: this.now(),
@@ -988,7 +991,8 @@ export class ProtocolRun {
       statement:
         "Every document reported status=done and dreamingStatus=done before this point. " +
         "No search or reader call was made before it and no document is ingested after it.",
-      units,
+      // In plan order, also where a unit key is all digits
+      units: pyDict(units),
     })
     this.log(`frozen at ledger seq ${this.ledger.seq}`)
   }

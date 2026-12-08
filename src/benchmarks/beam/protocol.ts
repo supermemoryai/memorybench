@@ -94,7 +94,7 @@ export const TIERS: Record<string, number> = { "100K": 20, "500K": 35, "1M": 35,
 const TRUNCATED: Record<string, number> = { "100K": 10, "500K": 0, "1M": 16, "10M": 10 }
 const QUESTIONS_PER_ABILITY = 2
 
-/** Column order of report_results.py (the tests check this against the pinned file) */
+/** Column order of report_results.py (the tests check the aggregate it yields against the Python adapter's) */
 export const ABILITIES = [
   "abstention",
   "contradiction_resolution",
@@ -168,7 +168,7 @@ const OFFICIAL_JUDGE_PARAMS = { temperature: 0 }
 /**
  * Versions of the two libraries the official evaluator calls, as this port reproduces them: json_repair
  * (src/protocol/json-repair.ts) and scipy's kendalltau (compute-metrics.ts). They are the versions the reported
- * runs had installed, recorded under the same keys those runs used.
+ * runs had installed.
  */
 const JSON_REPAIR_VERSION = "0.44.1"
 const SCIPY_VERSION = "1.18.1"
@@ -529,7 +529,7 @@ export class BeamProtocol implements BenchmarkProtocol {
         judge_model: this.judgeModel,
         judge_params: this.judgeParams,
         judge_prompt:
-          "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in by the pinned evaluate_<ability> functions",
+          "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in as the pinned evaluate_<ability> functions fill it in",
         judge_prompt_sha256: sha256Text(JUDGE_PROMPT),
         scoring_functions: { ...DISPATCH },
         score_per_question:
@@ -554,10 +554,10 @@ export class BeamProtocol implements BenchmarkProtocol {
       },
       environment: {
         json_repair: {
-          installed: JSON_REPAIR_VERSION,
+          ported: JSON_REPAIR_VERSION,
           official: this.officialRequirement("json_repair"),
         },
-        scipy: { installed: SCIPY_VERSION, official: this.officialRequirement("scipy") },
+        scipy: { ported: SCIPY_VERSION, official: this.officialRequirement("scipy") },
       },
     }
   }

@@ -144,7 +144,7 @@ export class LongMemEvalProtocol implements BenchmarkProtocol {
       official_protocol: {
         judge_model: JUDGE_MODEL,
         judge_params: JUDGE_PARAMS,
-        judge_prompt: "get_anscheck_prompt() from the pinned evaluate_qa.py, called unmodified",
+        judge_prompt: "get_anscheck_prompt() of the pinned evaluate_qa.py, ported",
         label_rule: "'yes' in response.lower()",
         aggregation: "print_qa_metrics.py: per-type, task-averaged, overall, abstention",
       },

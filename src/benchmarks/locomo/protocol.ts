@@ -382,7 +382,7 @@ export class LoCoMoProtocol implements BenchmarkProtocol {
         post_processing:
           "response.strip(); category 5 through get_cat_5_answer() from the pinned gpt_utils.py",
         scoring:
-          "eval_question_answering() from the pinned evaluation.py, executed unmodified; round(score, 3) as in evaluate_qa.py",
+          "eval_question_answering() of the pinned evaluation.py, ported; round(score, 3) as in evaluate_qa.py",
         aggregation:
           "evaluation_stats.analyze_aggr_acc: per-category mean; overall = sum of scores / all questions, category 5 included",
       },
@@ -418,7 +418,7 @@ export class LoCoMoProtocol implements BenchmarkProtocol {
         ],
         questions:
           "categories 1-4 only (1,540); category 5 is not asked, as evals.py and llm_judge.py skip it",
-        judge: "evaluate_llm_judge() from the pinned llm_judge.py, executed unmodified",
+        judge: "evaluate_llm_judge() of the pinned llm_judge.py, ported",
         judge_model: MEM0_JUDGE_MODEL,
         judge_model_note:
           "an alias, as in the pinned file; each call records the model name and system fingerprint the provider returned, which through a router is the alias and not a dated snapshot",

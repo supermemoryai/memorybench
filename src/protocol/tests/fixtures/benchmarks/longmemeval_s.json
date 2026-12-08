@@ -39,11 +39,67 @@
    "yes, same event"
   ],
   "atm_bench": [
-   "{\"score\": 1}",
-   "{\"score\": 0}",
-   "1",
-   "0",
-   "```json\n{\"score\": 1}\n```"
+   "{\"explanation\": \"The prediction matches.\", \"accuracy\": \"true\"}",
+   "{\"accuracy\": false, \"explanation\": \"Different date.\"}",
+   "```json\n{\"explanation\": \"ok\", \"accuracy\": true}\n```",
+   "The prediction is correct.",
+   "No: the numbers differ.",
+   "\"accuracy\": false because the time differs",
+   "{\"accuracy\": \"TRUE\", \"explanation\": {\"steps\": [1, 2.5, \"x\"]}}",
+   "{\"accuracy\": null}",
+   "{\"verdict\": \"yes\"}",
+   "",
+   "   ",
+   "",
+   [
+    "",
+    {
+     "output": [
+      {
+       "type": "message",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "  {\"accuracy\": true, \"explanation\": \"from output items\"}  "
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   [
+    "",
+    {
+     "output": [
+      {
+       "type": "message",
+       "content": [
+        {
+         "type": "refusal",
+         "refusal": "I can't help with that."
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   [
+    "",
+    {
+     "output": [
+      {
+       "type": "refusal",
+       "refusal": [
+        "Refused",
+        " (code 429) "
+       ]
+      },
+      "junk",
+      7
+     ]
+    }
+   ],
+   "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü accurate éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
   ]
  },
  "cases": [
@@ -86,7 +142,7 @@
       "temperature": 0,
       "max_tokens": 10
      },
-     "judge_prompt": "get_anscheck_prompt() from the pinned evaluate_qa.py, called unmodified",
+     "judge_prompt": "get_anscheck_prompt() of the pinned evaluate_qa.py, ported",
      "label_rule": "'yes' in response.lower()",
      "aggregation": "print_qa_metrics.py: per-type, task-averaged, overall, abstention"
     },
@@ -4190,7 +4246,7 @@
       "temperature": 0,
       "max_tokens": 10
      },
-     "judge_prompt": "get_anscheck_prompt() from the pinned evaluate_qa.py, called unmodified",
+     "judge_prompt": "get_anscheck_prompt() of the pinned evaluate_qa.py, ported",
      "label_rule": "'yes' in response.lower()",
      "aggregation": "print_qa_metrics.py: per-type, task-averaged, overall, abstention"
     },
@@ -8297,7 +8353,7 @@
       "temperature": 0,
       "max_tokens": 10
      },
-     "judge_prompt": "get_anscheck_prompt() from the pinned evaluate_qa.py, called unmodified",
+     "judge_prompt": "get_anscheck_prompt() of the pinned evaluate_qa.py, ported",
      "label_rule": "'yes' in response.lower()",
      "aggregation": "print_qa_metrics.py: per-type, task-averaged, overall, abstention"
     },

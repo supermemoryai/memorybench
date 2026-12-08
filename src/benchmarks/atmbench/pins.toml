@@ -1,10 +1,12 @@
 # ATM-Bench ("According to Me: Long-Term Personalized Referential Memory QA",
-# Mei, Chen, Yang, Hou, Li, Byrne; arXiv 2603.01990). Nothing is copied into this
-# repository: the code is MIT, the data is CC BY-NC 4.0.
+# Mei, Chen, Yang, Hou, Li, Byrne; arXiv 2603.01990). The data is not copied into
+# this repository; the scoring, judge and item rendering are ported in evaluate-qa.ts,
+# normalizer.ts, memory-text.ts and protocol-prompts.ts. The code is MIT, the data is
+# CC BY-NC 4.0.
 
 # The authors' evaluation code and the code that renders memory items as text.
 #
-# Executed (through official.load_symbols, or unmodified in a `python -I` subprocess):
+# Ported (the reported runs executed these files; the re-check command still does):
 #   memqa/utils/evaluator/evaluate_qa.py   run_atm, run_llm_judge, summarize_atm, the number
 #                                          exact-match and list Jaccard scorers, judge prompt
 #                                          building and response parsing, the judge client's
@@ -27,8 +29,8 @@
 #                                          retrieval k values
 #   scripts/QA_Agent/*/run.sh              which text fields each memory-system baseline ingests
 #   memqa/qa_agent_baselines/MMRag/config.py        the answer prompt shared by the baselines. Its PROMPTS
-#                                          constant is loaded, and is the reader prompt when a run sets
-#                                          reader_prompt = "authors"
+#                                          constant is carried in protocol-prompts.ts, and is the reader
+#                                          prompt when a run sets reader_prompt = "authors"
 #   memqa/qa_agent_baselines/MMRag/mmrag_utils.py   how evidence text is laid out for the answerer
 #   memqa/qa_agent_baselines/HippoRag2/data_adapter.py   HippoRAG2's own item template
 #   memqa/qa_agent_baselines/MemoryOS/memoryos_baseline.py   chronological ingestion order

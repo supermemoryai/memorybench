@@ -24,6 +24,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from protocol import registry  # noqa: E402
 from protocol.types import call_to_judgecall  # noqa: E402
 
+import port_wording  # noqa: E402
+
 OUT = ROOT / "src" / "protocol" / "tests" / "fixtures" / "benchmarks"
 
 CONTEXT = "## Memories\n- [1] {braces} stay as they are; ünïcödé and   too.\n\n## Conversation excerpts\n(none)"
@@ -180,7 +182,7 @@ def run_case(name: str, settings: dict, dump: Path | None) -> dict:
     units, questions = bench.load()
     out = {
         "settings": settings,
-        "provenance": norm(bench.provenance()),
+        "provenance": port_wording.in_provenance(norm(bench.provenance())),
         "deviations": bench.deviations(),
         "context_options": norm(bench.context_options()) if hasattr(bench, "context_options") else None,
         "units": [{"key": u.key, "n_docs": len(u.docs), "docs": digest([vars(d) for d in u.docs]),

@@ -41,6 +41,8 @@ from protocol.pipeline import Run  # noqa: E402
 from protocol.report import build_report  # noqa: E402
 from protocol.verify import verify_run  # noqa: E402
 
+import port_wording  # noqa: E402
+
 FIXTURES = REPO / "src/protocol/tests/fixtures"
 CONFIGS = REPO / "src/benchmarks"
 SPEC = json.loads((FIXTURES / "responder.json").read_text(encoding="utf-8"))
@@ -247,7 +249,8 @@ def fake_sdk_http(sm: FakeSupermemory, llm: FakeLLM):
 CASES: dict[str, dict] = {
     "lme": {
         "units": ["e47becba", "0862e8bf_abs", "0a995998", "88432d0a_abs", "8a2466db", "gpt4_59149c77",
-                  "gpt4_70e84552_abs", "6a1eabeb", "6aeb4375_abs", "7161e7e2"],
+                  "gpt4_70e84552_abs", "6a1eabeb", "6aeb4375_abs", "7161e7e2",
+                  "71017276", "21436231"],  # all digits: a JavaScript object would list these first
         "chain": [
             ("ordered1-lme", "longmemeval/configs/lme.toml"),
             ("final1-lme-sol", "longmemeval/configs/lme-sol.toml"),
@@ -339,7 +342,8 @@ def failures(units, questions) -> dict:
 def record_run(run_dir: Path, roots: dict[str, str], dump: Path | None) -> dict:
     out: dict = {"files": {}, "ledger": [], "files_order": {}, "ledger_order": []}
     full: dict = {"files": {}, "ledger": []}
-    for line in (run_dir / "ledger.jsonl").read_text(encoding="utf-8").splitlines():
+    # Split on "\n" only: a document may hold other line separators (U+2028, U+0085), written unescaped
+    for line in filter(None, (run_dir / "ledger.jsonl").read_text(encoding="utf-8").split("\n")):
         rec = normalize(json.loads(line), roots)
         out["ledger"].append(digest(rec))
         out["ledger_order"].append(digest(key_order(rec)))
@@ -349,12 +353,15 @@ def record_run(run_dir: Path, roots: dict[str, str], dump: Path | None) -> dict:
         text = path.read_text(encoding="utf-8")
         if path.suffix == ".json":
             value = normalize(json.loads(text), roots)
+            if rel == "manifest.json":
+                value["provenance"] = port_wording.in_provenance(value["provenance"])
             out["files"][rel] = digest(value)
             out["files_order"][rel] = digest(key_order(value))
             full["files"][rel] = value
         else:
             for p, name in roots.items():
                 text = text.replace(p, name)
+            text = port_wording.in_report(text)
             text = TEXT_FLOAT.sub(r"\1", TEXT_HASH.sub("<sha256>", TEXT_CODE.sub(r"\1\2", text)))
             out["files"][rel] = sha(text)[:16]
             full["files"][rel] = text

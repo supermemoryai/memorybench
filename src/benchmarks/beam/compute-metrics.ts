@@ -226,7 +226,8 @@ const evaluateEventOrdering: Evaluate = async (rubric, llmResponse, _probingQues
 
 /**
  * ability -> scoring function, as run_evaluation.run_evaluation dispatches (the if/elif chain on `key`).
- * Nine of the ten functions are the same per-nugget judge; the tests check the names against the pinned file.
+ * Nine of the ten functions are the same per-nugget judge; the tests check the names against those the Python
+ * adapter read from the pinned file.
  */
 export const DISPATCH: Record<string, string> = {
   abstention: "evaluate_abstention",

@@ -39,11 +39,67 @@
    "yes, same event"
   ],
   "atm_bench": [
-   "{\"score\": 1}",
-   "{\"score\": 0}",
-   "1",
-   "0",
-   "```json\n{\"score\": 1}\n```"
+   "{\"explanation\": \"The prediction matches.\", \"accuracy\": \"true\"}",
+   "{\"accuracy\": false, \"explanation\": \"Different date.\"}",
+   "```json\n{\"explanation\": \"ok\", \"accuracy\": true}\n```",
+   "The prediction is correct.",
+   "No: the numbers differ.",
+   "\"accuracy\": false because the time differs",
+   "{\"accuracy\": \"TRUE\", \"explanation\": {\"steps\": [1, 2.5, \"x\"]}}",
+   "{\"accuracy\": null}",
+   "{\"verdict\": \"yes\"}",
+   "",
+   "   ",
+   "",
+   [
+    "",
+    {
+     "output": [
+      {
+       "type": "message",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "  {\"accuracy\": true, \"explanation\": \"from output items\"}  "
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   [
+    "",
+    {
+     "output": [
+      {
+       "type": "message",
+       "content": [
+        {
+         "type": "refusal",
+         "refusal": "I can't help with that."
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   [
+    "",
+    {
+     "output": [
+      {
+       "type": "refusal",
+       "refusal": [
+        "Refused",
+        " (code 429) "
+       ]
+      },
+      "junk",
+      7
+     ]
+    }
+   ],
+   "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü accurate éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
   ]
  },
  "cases": [
@@ -281,7 +337,7 @@
      "judge_params": {
       "temperature": 0
      },
-     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in by the pinned evaluate_<ability> functions",
+     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in as the pinned evaluate_<ability> functions fill it in",
      "judge_prompt_sha256": "593373c642a288a7b590577d8a8fc92c3f9a2b70e2f64ad6e59a040a6c56b7f5",
      "scoring_functions": {
       "abstention": "evaluate_abstention",
@@ -315,11 +371,11 @@
     },
     "environment": {
      "json_repair": {
-      "installed": "0.44.1",
+      "ported": "0.44.1",
       "official": "0.44.1"
      },
      "scipy": {
-      "installed": "1.18.1",
+      "ported": "1.18.1",
       "official": "1.16.1"
      }
     }
@@ -1256,7 +1312,7 @@
      "judge_params": {
       "temperature": 0
      },
-     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in by the pinned evaluate_<ability> functions",
+     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in as the pinned evaluate_<ability> functions fill it in",
      "judge_prompt_sha256": "593373c642a288a7b590577d8a8fc92c3f9a2b70e2f64ad6e59a040a6c56b7f5",
      "scoring_functions": {
       "abstention": "evaluate_abstention",
@@ -1290,11 +1346,11 @@
     },
     "environment": {
      "json_repair": {
-      "installed": "0.44.1",
+      "ported": "0.44.1",
       "official": "0.44.1"
      },
      "scipy": {
-      "installed": "1.18.1",
+      "ported": "1.18.1",
       "official": "1.16.1"
      }
     }
@@ -2352,7 +2408,7 @@
      "judge_params": {
       "temperature": 0
      },
-     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in by the pinned evaluate_<ability> functions",
+     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in as the pinned evaluate_<ability> functions fill it in",
      "judge_prompt_sha256": "593373c642a288a7b590577d8a8fc92c3f9a2b70e2f64ad6e59a040a6c56b7f5",
      "scoring_functions": {
       "abstention": "evaluate_abstention",
@@ -2386,11 +2442,11 @@
     },
     "environment": {
      "json_repair": {
-      "installed": "0.44.1",
+      "ported": "0.44.1",
       "official": "0.44.1"
      },
      "scipy": {
-      "installed": "1.18.1",
+      "ported": "1.18.1",
       "official": "1.16.1"
      }
     }
@@ -3911,7 +3967,7 @@
      "judge_params": {
       "temperature": 0
      },
-     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in by the pinned evaluate_<ability> functions",
+     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in as the pinned evaluate_<ability> functions fill it in",
      "judge_prompt_sha256": "593373c642a288a7b590577d8a8fc92c3f9a2b70e2f64ad6e59a040a6c56b7f5",
      "scoring_functions": {
       "abstention": "evaluate_abstention",
@@ -3945,11 +4001,11 @@
     },
     "environment": {
      "json_repair": {
-      "installed": "0.44.1",
+      "ported": "0.44.1",
       "official": "0.44.1"
      },
      "scipy": {
-      "installed": "1.18.1",
+      "ported": "1.18.1",
       "official": "1.16.1"
      }
     }
@@ -5351,7 +5407,7 @@
      "judge_params": {
       "temperature": 0
      },
-     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in by the pinned evaluate_<ability> functions",
+     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in as the pinned evaluate_<ability> functions fill it in",
      "judge_prompt_sha256": "593373c642a288a7b590577d8a8fc92c3f9a2b70e2f64ad6e59a040a6c56b7f5",
      "scoring_functions": {
       "abstention": "evaluate_abstention",
@@ -5385,11 +5441,11 @@
     },
     "environment": {
      "json_repair": {
-      "installed": "0.44.1",
+      "ported": "0.44.1",
       "official": "0.44.1"
      },
      "scipy": {
-      "installed": "1.18.1",
+      "ported": "1.18.1",
       "official": "1.16.1"
      }
     }
@@ -6446,7 +6502,7 @@
      "judge_params": {
       "temperature": 0
      },
-     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in by the pinned evaluate_<ability> functions",
+     "judge_prompt": "unified_llm_judge_base_prompt from the pinned src/prompts.py, filled in as the pinned evaluate_<ability> functions fill it in",
      "judge_prompt_sha256": "593373c642a288a7b590577d8a8fc92c3f9a2b70e2f64ad6e59a040a6c56b7f5",
      "scoring_functions": {
       "abstention": "evaluate_abstention",
@@ -6480,11 +6536,11 @@
     },
     "environment": {
      "json_repair": {
-      "installed": "0.44.1",
+      "ported": "0.44.1",
       "official": "0.44.1"
      },
      "scipy": {
-      "installed": "1.18.1",
+      "ported": "1.18.1",
       "official": "1.16.1"
      }
     }
