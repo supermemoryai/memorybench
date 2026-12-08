@@ -68,7 +68,7 @@ GOOGLE_API_KEY=
 | `list-questions` | Browse benchmark questions |
 | `show-failures` | Debug failed questions |
 | `serve` | Start web UI |
-| `protocol` | A benchmark under its authors' own protocol, every request recorded |
+| `protocol` | Fetch pinned files for, verify, report on, audit and compare runs made under a benchmark's own protocol |
 | `dolphinbench` | DolphinBench stages (setup, ingest, evaluate, ...) |
 | `help` | Show help (`help providers`, `help models`, `help benchmarks`) |
 
@@ -172,11 +172,11 @@ Re-running same ID resumes. Use `--force` to restart.
 
 ## Protocol runs and published results
 
-The pipeline above compares providers under shared prompts. A second runner, `protocol`, runs a benchmark under its authors' own protocol: their judge prompts and scoring code, fetched at a pinned commit, with every request kept in a hash-chained ledger so the run can be rechecked from its files. It is how the results on [supermemory.ai/research](https://supermemory.ai/research) were produced.
+The pipeline above compares providers under shared prompts. A protocol run runs a benchmark under its authors' own protocol: their judge prompts and scoring, ported from their files at a pinned commit, with every request kept in a hash-chained ledger so the run can be rechecked from its files. It is how the results on [supermemory.ai/research](https://supermemory.ai/research) were produced.
 
 | Benchmark | Command | Read |
 |-----------|---------|------|
-| LongMemEval-S, LoCoMo, BEAM (100K, 500K, 1M), ATM-Bench | `bun run src/index.ts protocol <setup\|fetch\|run\|verify\|report>` | [src/protocol/README.md](src/protocol/README.md) |
+| LongMemEval-S, LoCoMo, BEAM (100K, 500K, 1M), ATM-Bench | `bun run src/index.ts run -p supermemory -b <longmemeval\|locomo\|beam\|atmbench>`, then `protocol <verify\|report\|audit>` | [src/protocol/README.md](src/protocol/README.md) |
 | DolphinBench | `bun run src/index.ts dolphinbench <stage>` | [src/benchmarks/dolphinbench/README.md](src/benchmarks/dolphinbench/README.md) |
 
 Every benchmark lives in [src/benchmarks/](src/benchmarks/README.md), one folder each.

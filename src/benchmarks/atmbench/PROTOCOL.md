@@ -1,19 +1,35 @@
 # ATM-Bench protocol sheet
 
-Adapter: `adapter.py` in this folder. Tests: `tests/test_atm.py`. Pins: `pins.toml`. Configs: `configs/`.
+Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`; scoring in `evaluate-qa.ts` and `normalizer.ts`; item rendering in `memory-text.ts`), reached through the `protocol()` hook of `index.ts`. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Configs: `configs/`.
 Benchmark: Mei, Chen, Yang, Hou, Li, Byrne, "According to Me: Long-Term Personalized Referential
 Memory QA", arXiv 2603.01990. One person's photos, videos and emails over about four years, and
 questions about them.
 
+The reported runs were made with a Python adapter (in this repository's history) that executed the
+authors' code directly from the pinned files. `protocol.ts` is its port to TypeScript.
+
 ## 1. Sources
 
-Everything official is loaded at run time from the authors' files, fetched at a fixed commit and
-checked against a recorded sha256 (`pins.toml`). Nothing is copied into this
-repository. Line numbers below refer to these pins.
+The corpus and the question files are read at run time from the authors' files, fetched at a fixed
+commit and checked against a recorded sha256 (`pins.toml`). Neither is copied into this repository.
+The scorer test fixture `src/protocol/tests/fixtures/atm_scorers.json` has inputs made of questions
+and reference answers; they are stored enciphered with a keystream taken from the pinned question
+files, so they can be read only beside the dataset.
+The authors' prompts and scoring code are carried in this repository as TypeScript:
+`protocol-prompts.ts` holds their judge prompt (`memqa/utils/evaluator/config.py`) and the answer
+prompt of their baselines (`memqa/qa_agent_baselines/MMRag/config.py`); `evaluate-qa.ts` holds ports
+of the scoring, judge and aggregation code of `memqa/utils/evaluator/evaluate_qa.py` (with the
+question-type names of `qtype_utils.py`) and of the retrieval metrics of
+`evaluate_retrieval/comprehensive_eval.py` and `joint_accuracy.py`; `normalizer.ts` is a port of
+`memqa/utils/evaluator/normalizer.py` (with the abstention phrases of `config.py`); `memory-text.ts`
+is a port of the item rendering of `memqa/retrieve/utils.py`. The three prompt texts are also
+recorded in the test fixture `src/protocol/tests/fixtures/upstream.json`. The pinned code files are
+still fetched, and the adapter checks their sha256 when it loads. Line numbers below refer to these
+pins.
 
 | Source | Pin | License | Used for |
 |---|---|---|---|
-| `github.com/JingbiaoMei/ATM-Bench` | commit `ef4e5dff` | MIT | scoring, judge, aggregation, item rendering (executed); run scripts, prompts, docs (read) |
+| `github.com/JingbiaoMei/ATM-Bench` | commit `ef4e5dff` | MIT | scoring, judge, aggregation, item rendering (ported); run scripts, prompts, docs (read) |
 | `huggingface.co/datasets/Jingbiao/ATM-Bench` | revision `78e826dc` | CC BY-NC 4.0 | two question files, `emails.json`, the authors' precomputed image and video memory |
 
 **License.** The data is CC BY-NC 4.0. Publishing results in commercial material should be cleared
@@ -24,27 +40,35 @@ with the authors first. The raw media (about 3.1 GB) is not downloaded.
 - **Questions.** `atm-bench.json`: 1,013 (open_end 514, number 360, list_recall 139).
   `atm-bench-hard.json`: 31 (13 / 6 / 12), disjoint. The authors report them separately and so do
   we: `[benchmark].question_set = "full" | "hard"`, one run each, against the same store.
-- **Score (QS).** The authors' `run_atm` (`evaluate_qa.py:996`) is called, unmodified, on one question
-  at a time. It dispatches on the question's `qtype`:
+- **Score (QS).** The authors' `run_atm` (`evaluate_qa.py:996`), ported in `evaluate-qa.ts`, is
+  applied to one question at a time. It dispatches on the question's `qtype`:
   `number` to their exact match after normalisation (`:181`), `list_recall` to their Jaccard
   similarity (`:317`), `open_end` to their LLM judge (`:636`).
 - **List answers are item IDs.** The gold answer of a `list_recall` question is a list of corpus
   item IDs, and the scorer pulls IDs out of the prediction with a regular expression (`:56`).
 - **Judge.** Prompt: `LLM_JUDGE_PROMPT` (`config.py:32`). Model `gpt-5-mini`, 600 output tokens,
   fallback `gpt-4o-mini` after 3 failed attempts (`config.py:76-82`); reasoning effort `minimal`
-  (`common_eval.sh:26`); at most 10 attempts (`evaluate_qa.py:1240`). None of these values is typed
-  into the adapter: the authors' own argument parser, config builder and judge client produce the
-  request. It goes to the OpenAI Responses API, as theirs does (`:505`), with exactly the body their
-  client builds. Correct means `str(accuracy).lower() == "true"` (`:750`).
-- **Fallback is never silent.** The authors' loop runs as written: three empty replies, or one
-  refusal (recognised by their code in the raw response), switch the judge to `gpt-4o-mini`. Each
+  (`common_eval.sh:26`); at most 10 attempts (`evaluate_qa.py:1240`). The model and the reasoning
+  effort are read from the pinned `common_eval.sh` when the adapter loads. The prompt is carried in
+  `protocol-prompts.ts`, the other values are constants in `protocol.ts`, and the request is built by
+  a port of the authors' judge client (`judgeRequestBody` in `evaluate-qa.ts`).
+  `benchmark-parity.test.ts` requires every judge request to equal the one the authors' own argument
+  parser, config builder and judge client produced in the Python adapter. The request goes to the
+  OpenAI Responses API, as theirs does (`:505`), with the body their client builds. Correct means
+  `str(accuracy).lower() == "true"` (`:750`).
+- **Fallback is never silent.** The authors' loop is ported as written: three empty replies, or one
+  refusal (recognised in the raw response as their code recognises it), switch the judge to
+  `gpt-4o-mini`. Each
   attempt is a recorded call; the trace says which model gave the verdict and why it switched;
   `results.judge` counts fallbacks, retries, heuristic parses and failures.
-- **Aggregation.** The authors' `summarize_atm` (`:963`): mean score over all questions (the
-  headline, `qs`) and per type.
+- **Aggregation.** The authors' `summarize_atm` (`:963`), ported in `evaluate-qa.ts`: mean score over
+  all questions (the headline, `qs`) and per type.
 - **Re-check.** `official/predictions.jsonl` is the authors' input format. The command in
-  `scores.json` runs their `evaluate_qa.py` on it. The tests do this for all 1,044 questions and
-  compare every per-question score and the summary.
+  `scores.json` runs their `evaluate_qa.py` on it. `benchmark-parity.test.ts` scores a sample answer
+  to each of the 1,044 questions and requires every per-question result and the summary to equal
+  what the Python adapter recorded with the authors' `run_atm` and `summarize_atm` executed from the
+  pinned file. `atm-scorers.test.ts` compares the ported scorers with what the authors' functions
+  returned on adversarial inputs.
 
 ## 3. How the paper's memory systems receive the corpus, and what we ingest
 
@@ -72,10 +96,12 @@ Tags: ...
 | mem0 | no Caption, OCR, Tags (`mem0/run.sh:87-89`) |
 | HippoRAG2 | its own template: `id \| timestamp \| location`, then the short caption (`HippoRag2/data_adapter.py:144`) |
 
-We call the authors' `format_media_text` / `format_email_text` (`utils.py:207, 240`) from the pinned
-file: one document per item, 11,034 in all (6,742 emails, 3,759 photos, 533 videos), in one
-namespace. `[benchmark].memory_text = "sgm"` (default) is the first row; `"short_caption"` is the
-mem0 row. A test compares every document with the authors' function output.
+We render each item with a port (`memory-text.ts`) of the authors' `format_media_text` /
+`format_email_text` (`utils.py:207, 240`): one document per item, 11,034 in all (6,742 emails, 3,759
+photos, 533 videos), in one namespace. `[benchmark].memory_text = "sgm"` (default) is the first row;
+`"short_caption"` is the mem0 row. `benchmark-parity.test.ts` requires the documents, in both modes,
+to hash the same as the ones the Python adapter built by calling the authors' functions from the
+pinned file.
 
 Two caveats a reviewer should know. Each baseline then wraps the record in its own way (MemoryOS:
 "Help me remember this image [id]: ...", `memoryos_baseline.py:689`); we send the record as it is.
@@ -106,11 +132,12 @@ the evidence ids, which stay in the local trace for the retrieval metrics.
 None is a deviation: the protocol leaves the answer prompt free. `neutral` is `ours` without its
 sentence on how to write a time of day, which was written after tabulating how reference answers
 write times; the reported runs use `ours`.
-- `ours`: the prompt in the adapter. The reader reasons, then gives a last line `Answer:`, which
-  is the scored string. It carries the authors' two rules: item IDs only, comma-separated, when
+- `ours`: the prompt in `protocol-prompts.ts`. The reader reasons, then gives a last line `Answer:`,
+  which is the scored string. It carries the authors' two rules: item IDs only, comma-separated, when
   asked to find items; `Unknown` when the retrieved information is insufficient.
 - `authors`: the system and user prompt of the authors' baselines (`PROMPTS` in
-  `MMRag/config.py`), loaded from the pinned file and used verbatim. Our retrieved context stands
+  `MMRag/config.py`), carried in `protocol-prompts.ts` and used verbatim; `upstream.test.ts` checks
+  them against the text recorded from the pinned file. Our retrieved context stands
   where they put `Evidence 1: ...`. The whole reply is scored, as theirs is.
 
 **Answering model.** The paper's memory-system rows use Qwen3-VL-8B-Instruct to answer and
@@ -131,15 +158,15 @@ the judge stage is resumed. This is a traceability choice: an infrastructure out
 which model judged a question, and must not become a verdict. Empty replies and refusals follow the
 authors' logic exactly, and every fallback is recorded and counted.
 
-The fallback request built by the authors' code carries `reasoning.effort` for `gpt-4o-mini`. We
+The fallback request, as the authors' code builds it, carries `reasoning.effort` for `gpt-4o-mini`. We
 send it unchanged and have not exercised it against the live API; if the provider rejects it the
 run stops at that question. The authors' 10-second pause between judge calls is not applied.
 
 ## 6. Retrieval diagnostics
 
 `results.retrieval` in `scores.json`, recomputed by `protocol verify`. The authors' `compute_metrics`
-and `compute_joint_accuracy` are applied to the distinct item ids of the returned results in rank
-order (`itemId` from the result metadata), for k up to the search limit.
+and `compute_joint_accuracy`, ported in `evaluate-qa.ts`, are applied to the distinct item ids of the
+returned results in rank order (`itemId` from the result metadata), for k up to the search limit.
 
 - **Recall@k is the fraction of a question's evidence items found in the top k, averaged over
   questions.** That is what the code computes (`comprehensive_eval.py:51`) and what the paper

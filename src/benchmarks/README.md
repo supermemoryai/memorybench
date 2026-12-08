@@ -4,15 +4,15 @@ One folder per benchmark. A benchmark can be run in up to two ways, and its fold
 
 | Benchmark | Folder | Pipeline (`run`, any provider) | Protocol run (authors' scoring, every request recorded) |
 |-----------|--------|-------------------------------|----------------------------------------------------------|
-| LoCoMo | `locomo/` | `index.ts` | `adapter.py`, `PROTOCOL.md`, `pins.toml`, `configs/` |
-| LongMemEval | `longmemeval/` | `index.ts` | `adapter.py`, `PROTOCOL.md`, `pins.toml`, `configs/` (LongMemEval-S) |
+| LoCoMo | `locomo/` | `index.ts` | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
+| LongMemEval | `longmemeval/` | `index.ts` | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` (LongMemEval-S) |
 | ConvoMem | `convomem/` | `index.ts` | |
-| BEAM | `beam/` | | `adapter.py`, `PROTOCOL.md`, `pins.toml`, `configs/` |
-| ATM-Bench | `atmbench/` | | `adapter.py`, `PROTOCOL.md`, `pins.toml`, `configs/` |
+| BEAM | `beam/` | | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
+| ATM-Bench | `atmbench/` | | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
 | DolphinBench | `dolphinbench/` | | its own driver around DolphinBench's runner and grader; see `dolphinbench/README.md` |
 
-- **Pipeline**: `bun run src/index.ts run -p <provider> -b <benchmark>`. The benchmark is a TypeScript adapter implementing the `Benchmark` interface below; prompts and judge are shared across providers.
-- **Protocol run**: `bun run src/index.ts protocol run -c src/benchmarks/<name>/configs/<file>.toml -r <run id>`. The benchmark is a Python adapter for the runner in [`src/protocol`](../protocol/README.md), which executes the authors' own judge prompts and scoring code from pinned files and keeps a ledger of every request. These are the runs behind Supermemory's published results.
+- **Pipeline**: `bun run src/index.ts run -p <provider> -b <benchmark> -j <judge>`. The benchmark is a TypeScript adapter implementing the `Benchmark` interface below; prompts and judge are shared across providers.
+- **Protocol run**: `bun run src/index.ts run -c src/benchmarks/<name>/configs/<file>.toml -r <run id>`, or `bun run src/index.ts run -p supermemory -b <benchmark>` with no other option for the config behind the published number. The benchmark's optional `protocol()` hook returns its protocol module for the runner in [`src/protocol`](../protocol/README.md), which uses the authors' own judge prompts and scoring, ported from pinned files, and keeps a ledger of every request. These are the runs behind Supermemory's published results.
 - **DolphinBench**: `bun run src/index.ts dolphinbench <stage>`.
 
 ## Pipeline adapters
@@ -35,6 +35,7 @@ interface Benchmark {
     searchLimit?: number                             // results per search (default 10)
     buildAnswerPrompt?(question, context): string    // standard answer prompt, overrides provider prompts
     buildJudgePrompt?({ question, hypothesis }): string
+    protocol?(settings): BenchmarkProtocol           // the benchmark under its authors' protocol (protocol runs)
 }
 ```
 

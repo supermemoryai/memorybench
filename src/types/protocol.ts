@@ -1,5 +1,6 @@
 /**
- * Protocol runs: a benchmark run under its authors' own protocol, opted into with `run --config <toml>`.
+ * Protocol runs: a benchmark run under its authors' own protocol, opted into with `run --config <toml>` or, for
+ * the config behind a published number, `run -p supermemory -b <benchmark>`.
  *
  * A benchmark that supports them implements `Benchmark.protocol`, which returns the hooks below. The
  * runner (src/protocol/pipeline.ts) owns everything else: the hash-chained ledger of every external call,
