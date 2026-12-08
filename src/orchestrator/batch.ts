@@ -8,6 +8,7 @@ import { logger } from "../utils/logger"
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "fs"
 import { join } from "path"
 import { startRun, endRun } from "../server/runState"
+import { readJson } from "../protocol/files"
 
 const checkpointManager = new CheckpointManager()
 
@@ -134,7 +135,7 @@ export class BatchManager {
     const reportPath = join(RUNS_DIR, runId, "report.json")
     if (!existsSync(reportPath)) return null
     try {
-      return JSON.parse(readFileSync(reportPath, "utf8")) as BenchmarkResult
+      return readJson(reportPath) as BenchmarkResult
     } catch {
       return null
     }

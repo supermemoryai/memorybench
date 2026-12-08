@@ -5,6 +5,7 @@ import { db, schema } from "../db"
 import { CheckpointManager } from "../../orchestrator/checkpoint"
 import { createBenchmark } from "../../benchmarks"
 import type { BenchmarkName } from "../../types/benchmark"
+import { readJson } from "../../protocol/files"
 
 const checkpointManager = new CheckpointManager()
 
@@ -124,7 +125,7 @@ export async function handleLeaderboardRoutes(req: Request, url: URL): Promise<R
       const reportPath = join(checkpointManager.getRunPath(runId), "report.json")
       let report: any = null
       if (existsSync(reportPath)) {
-        report = JSON.parse(readFileSync(reportPath, "utf8"))
+        report = readJson(reportPath)
       }
 
       // Calculate accuracy from checkpoint if no report

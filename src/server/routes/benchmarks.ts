@@ -163,6 +163,8 @@ function getBenchmarkDisplayName(name: string): string {
     locomo: "LoCoMo",
     longmemeval: "LongMemEval",
     convomem: "ConvoMem",
+    beam: "BEAM",
+    atmbench: "ATM-Bench",
   }
   return names[name] || name
 }
@@ -173,6 +175,8 @@ function getBenchmarkDescription(name: string): string {
     longmemeval:
       "Long-term memory evaluation - Single/multi-session, temporal reasoning, knowledge update",
     convomem: "Conversational memory - User facts, preferences, implicit connections",
+    beam: "Long conversations probed for ten memory abilities - the authors' rubric judge and scoring",
+    atmbench: "One archive of emails, images and videos - the authors' per-type scorers",
   }
   return descriptions[name] || ""
 }

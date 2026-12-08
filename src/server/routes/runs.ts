@@ -10,6 +10,7 @@ import type { BenchmarkName } from "../../types/benchmark"
 import type { PhaseId, SamplingConfig } from "../../types/checkpoint"
 import type { ConcurrencyConfig } from "../../types/concurrency"
 import { getPhasesFromPhase, PHASE_ORDER } from "../../types/checkpoint"
+import { readJson, resultPath } from "../../protocol/files"
 
 const checkpointManager = new CheckpointManager()
 
@@ -97,7 +98,8 @@ export async function handleRunsRoutes(req: Request, url: URL): Promise<Response
     if (!existsSync(reportPath)) {
       return json({ error: "Report not found" }, 404)
     }
-    const report = JSON.parse(readFileSync(reportPath, "utf8"))
+    // Official scores are written with Python's number spelling (NaN included), which JSON.parse rejects
+    const report = readJson(reportPath)
     return json(report)
   }
 
@@ -164,11 +166,12 @@ export async function handleRunsRoutes(req: Request, url: URL): Promise<Response
       return json({ error: "Question not found" }, 404)
     }
 
-    // Also load the search results file if it exists
-    const resultsPath = join(checkpointManager.getResultsDir(runId), `${questionId}.json`)
+    // Also load the question's record: its search results, and under a protocol its whole trace
+    const resultsPath = resultPath(checkpointManager.getRunPath(runId), questionId)
     let searchResults = null
     if (existsSync(resultsPath)) {
-      searchResults = JSON.parse(readFileSync(resultsPath, "utf8"))
+      searchResults = readJson(resultsPath)
+      searchResults.results ??= searchResults.trace?.search?.response?.results
     }
 
     return json({
