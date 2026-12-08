@@ -16194,7 +16194,7 @@
     "report/q/conv-30-q0102.html": "44845b476e7811da",
     "report/q/conv-30-q0103.html": "f46423fe0069e7cc",
     "report/q/conv-30-q0104.html": "3654915ba2b199c0",
-    "scores.json": "1338478dbcafe9f0"
+    "scores.json": "1e03ac0720d995e7"
    },
    "ledger": [
     "abae1fcdc24e44bb",
@@ -17928,7 +17928,7 @@
       "official/locomo10_qa.json"
      ],
      "model_key": "fake-reader_supermemory",
-     "recheck": "<sha256:7c35551af1106e19 len:603>",
+     "recheck": "<sha256:3173c9e236f5a66f len:599>",
      "note": "Runs the authors' analyze_aggr_acc on the exported file (needs tqdm) and prints, per category, '<category> <n> <sum> <mean>' and 'Overall accuracy'. rag=False because the official retrieval recall is defined over dia_ids, which a memory system does not return."
     }
    }

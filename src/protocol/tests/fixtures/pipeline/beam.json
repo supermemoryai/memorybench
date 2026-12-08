@@ -352,7 +352,7 @@
     "report/q/100K-04-summarization-2.html": "013dda9074ce96f5",
     "report/q/100K-04-temporal_reasoning-1.html": "f193655d96c29eb2",
     "report/q/100K-04-temporal_reasoning-2.html": "ef4c5fa6271e62d8",
-    "scores.json": "a86c2fbfd209e15e"
+    "scores.json": "b5dd5d18a1e91400"
    },
    "ledger": [
     "e26d1140b91a78b4",
@@ -1422,7 +1422,7 @@
       "official/100K/4/results-memorybench.json",
       "official/100K/4/evaluation-results-memorybench.json"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py' --evaluation_directory <RUNS>/ordered1-beam100k/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
+     "recheck": "python <REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py --evaluation_directory <RUNS>/ordered1-beam100k/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
      "recheck_note": "Needs pandas and openpyxl. Writes one row with the ten per-ability means; the paper's Average is the mean of that row. It expects every conversation to have all ten abilities.",
      "rejudge": "from a checkout of the pinned BEAM commit with an OpenAI key in src/llms_config.json: python -m src.evaluation.run_evaluation --input_directory <RUNS>/ordered1-beam100k/official/100K --chat_size 100K --start_index 0 --end_index 2 --allowed_result_files results-memorybench.json"
     }
@@ -1784,7 +1784,7 @@
     "report/q/100K-04-summarization-2.html": "95b24341e214fd98",
     "report/q/100K-04-temporal_reasoning-1.html": "688604a7a5a3805d",
     "report/q/100K-04-temporal_reasoning-2.html": "05d8a937ee6d5263",
-    "scores.json": "7af40006d63a6bb3"
+    "scores.json": "6a5bc000b3af3bd8"
    },
    "ledger": [
     "cabdcec87faf1441",
@@ -2445,7 +2445,7 @@
       "official/100K/4/results-memorybench.json",
       "official/100K/4/evaluation-results-memorybench.json"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py' --evaluation_directory <RUNS>/final1-beam100k-sol/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
+     "recheck": "python <REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py --evaluation_directory <RUNS>/final1-beam100k-sol/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
      "recheck_note": "Needs pandas and openpyxl. Writes one row with the ten per-ability means; the paper's Average is the mean of that row. It expects every conversation to have all ten abilities.",
      "rejudge": "from a checkout of the pinned BEAM commit with an OpenAI key in src/llms_config.json: python -m src.evaluation.run_evaluation --input_directory <RUNS>/final1-beam100k-sol/official/100K --chat_size 100K --start_index 0 --end_index 2 --allowed_result_files results-memorybench.json"
     }
@@ -2807,7 +2807,7 @@
     "report/q/100K-04-summarization-2.html": "f142891b24293b91",
     "report/q/100K-04-temporal_reasoning-1.html": "4c273c1eca01e469",
     "report/q/100K-04-temporal_reasoning-2.html": "61bc990c817c1685",
-    "scores.json": "82323d62f1558161"
+    "scores.json": "5a95f6716bb8c36d"
    },
    "ledger": [
     "cabdcec87faf1441",
@@ -3480,7 +3480,7 @@
       "official/100K/4/results-memorybench.json",
       "official/100K/4/evaluation-results-memorybench.json"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py' --evaluation_directory <RUNS>/final1-beam100k-sonnet/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
+     "recheck": "python <REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py --evaluation_directory <RUNS>/final1-beam100k-sonnet/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
      "recheck_note": "Needs pandas and openpyxl. Writes one row with the ten per-ability means; the paper's Average is the mean of that row. It expects every conversation to have all ten abilities.",
      "rejudge": "from a checkout of the pinned BEAM commit with an OpenAI key in src/llms_config.json: python -m src.evaluation.run_evaluation --input_directory <RUNS>/final1-beam100k-sonnet/official/100K --chat_size 100K --start_index 0 --end_index 2 --allowed_result_files results-memorybench.json"
     }
@@ -3839,7 +3839,7 @@
     "report/q/100K-04-summarization-2.html": "96d39006b76041d0",
     "report/q/100K-04-temporal_reasoning-1.html": "bee4f70df23da746",
     "report/q/100K-04-temporal_reasoning-2.html": "239bf9b6a42b4f5e",
-    "scores.json": "d97a884f7d375d0b"
+    "scores.json": "b25147f84f284411"
    },
    "ledger": [
     "4051d7179f9415a0",
@@ -4331,7 +4331,7 @@
       "official/100K/4/results-memorybench.json",
       "official/100K/4/evaluation-results-memorybench.json"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py' --evaluation_directory <RUNS>/rejudge-beam100k-sol-luna/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
+     "recheck": "python <REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py --evaluation_directory <RUNS>/rejudge-beam100k-sol-luna/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
      "recheck_note": "Needs pandas and openpyxl. Writes one row with the ten per-ability means; the paper's Average is the mean of that row. It expects every conversation to have all ten abilities.",
      "rejudge": "from a checkout of the pinned BEAM commit with an OpenAI key in src/llms_config.json: python -m src.evaluation.run_evaluation --input_directory <RUNS>/rejudge-beam100k-sol-luna/official/100K --chat_size 100K --start_index 0 --end_index 2 --allowed_result_files results-memorybench.json"
     }
@@ -4690,7 +4690,7 @@
     "report/q/100K-04-summarization-2.html": "fdffe103437bda67",
     "report/q/100K-04-temporal_reasoning-1.html": "b65e5276ad9cffc9",
     "report/q/100K-04-temporal_reasoning-2.html": "37040af7ac4e73ea",
-    "scores.json": "7505595d53c9b1f2"
+    "scores.json": "0b8cff305cb4e8cf"
    },
    "ledger": [
     "926fa2f5de09b6fa",
@@ -5198,7 +5198,7 @@
       "official/100K/4/results-memorybench.json",
       "official/100K/4/evaluation-results-memorybench.json"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py' --evaluation_directory <RUNS>/rejudge-beam100k-sonnet-luna/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
+     "recheck": "python <REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py --evaluation_directory <RUNS>/rejudge-beam100k-sonnet-luna/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
      "recheck_note": "Needs pandas and openpyxl. Writes one row with the ten per-ability means; the paper's Average is the mean of that row. It expects every conversation to have all ten abilities.",
      "rejudge": "from a checkout of the pinned BEAM commit with an OpenAI key in src/llms_config.json: python -m src.evaluation.run_evaluation --input_directory <RUNS>/rejudge-beam100k-sonnet-luna/official/100K --chat_size 100K --start_index 0 --end_index 2 --allowed_result_files results-memorybench.json"
     }
@@ -5557,7 +5557,7 @@
     "report/q/100K-04-summarization-2.html": "1991640760779c77",
     "report/q/100K-04-temporal_reasoning-1.html": "bb0f7f06d5236203",
     "report/q/100K-04-temporal_reasoning-2.html": "4b5cd45eb48dc207",
-    "scores.json": "1df530d3619903d7"
+    "scores.json": "874c4120be5e5b02"
    },
    "ledger": [
     "cca0db3870ee0a48",
@@ -6071,7 +6071,7 @@
       "official/100K/4/results-memorybench.json",
       "official/100K/4/evaluation-results-memorybench.json"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py' --evaluation_directory <RUNS>/rejudge-beam100k-sonnet-sol62/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
+     "recheck": "python <REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py --evaluation_directory <RUNS>/rejudge-beam100k-sonnet-sol62/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
      "recheck_note": "Needs pandas and openpyxl. Writes one row with the ten per-ability means; the paper's Average is the mean of that row. It expects every conversation to have all ten abilities.",
      "rejudge": "from a checkout of the pinned BEAM commit with an OpenAI key in src/llms_config.json: python -m src.evaluation.run_evaluation --input_directory <RUNS>/rejudge-beam100k-sonnet-sol62/official/100K --chat_size 100K --start_index 0 --end_index 2 --allowed_result_files results-memorybench.json"
     }
@@ -6371,7 +6371,7 @@
     "report/q/100K-04-summarization-2.html": "7fb7c51a9df3d249",
     "report/q/100K-04-temporal_reasoning-1.html": "eac1e34530566f5f",
     "report/q/100K-04-temporal_reasoning-2.html": "0ae797a7e7c8c845",
-    "scores.json": "86aa1266574f819a"
+    "scores.json": "e0b22f1bb4df0f90"
    },
    "ledger": [
     "b2bc4815488867fe",
@@ -6960,7 +6960,7 @@
       "official/100K/4/results-memorybench.json",
       "official/100K/4/evaluation-results-memorybench.json"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py' --evaluation_directory <RUNS>/template-beam/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
+     "recheck": "python <REPO>/data/protocol/cache/beam_code/b2da22eac88bb0874c64665f13457eb99835774a/src/evaluation/report_results.py --evaluation_directory <RUNS>/template-beam/official/100K --row_names evaluation-results-memorybench.json --output_filename beam_report.xlsx",
      "recheck_note": "Needs pandas and openpyxl. Writes one row with the ten per-ability means; the paper's Average is the mean of that row. It expects every conversation to have all ten abilities.",
      "rejudge": "from a checkout of the pinned BEAM commit with an OpenAI key in src/llms_config.json: python -m src.evaluation.run_evaluation --input_directory <RUNS>/template-beam/official/100K --chat_size 100K --start_index 0 --end_index 2 --allowed_result_files results-memorybench.json"
     }

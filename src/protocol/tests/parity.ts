@@ -42,6 +42,8 @@ const LONG = 400
 const TEXT_HASH = /\b[0-9a-f]{64}\b/g
 const TEXT_FLOAT = /(?<![A-Za-z0-9_.])(-?[0-9]+)\.0(?![A-Za-z0-9_.])/g
 const TEXT_CODE = /(<summary>Code version<\/summary><pre>)[\s\S]*?(<\/pre>)/g
+/** A re-check command quotes a path only where the checkout's location needs it; the fixture must not depend on that */
+const QUOTED_PATH = /'(<(?:RUNS|REPO)>[^']*)'/g
 
 export const sha = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex")
 
@@ -55,13 +57,14 @@ const truthy = (v: unknown): boolean =>
     (Array.isArray(v) && !v.length)
   )
 
-/** Integral numbers as ints, machine paths as placeholders, long strings as their digest, runtime keys dropped. */
+/** Integral numbers as ints, machine paths as unquoted placeholders, long strings as their digest, runtime keys dropped. */
 export function normalize(value: unknown, roots: [string, string][]): unknown {
   if (value === null || typeof value === "boolean") return value
   if (typeof value === "number") return Object.is(value, -0) ? 0 : value
   if (typeof value === "string") {
     let s = value
     for (const [path, name] of roots) if (s.includes(path)) s = s.replaceAll(path, name)
+    s = s.replace(QUOTED_PATH, "$1")
     return pyLen(s) <= LONG ? s : `<sha256:${sha(s).slice(0, 16)} len:${pyLen(s)}>`
   }
   if (Array.isArray(value)) return value.map((v) => normalize(v, roots))
@@ -248,7 +251,10 @@ export function recordRun(runDir: string, roots: [string, string][]): RecordedRu
       if (rel === "scores.json") out.scores = value
     } else {
       for (const [p, name] of roots) text = text.split(p).join(name)
-      text = text.replace(TEXT_CODE, "$1$2").replace(TEXT_HASH, "<sha256>").replace(TEXT_FLOAT, "$1")
+      text = text
+        .replace(TEXT_CODE, "$1$2")
+        .replace(TEXT_HASH, "<sha256>")
+        .replace(TEXT_FLOAT, "$1")
       out.files[rel] = sha(text).slice(0, 16)
       out.full.files[rel] = text
     }

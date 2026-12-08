@@ -55,6 +55,8 @@ LONG = 400
 TEXT_HASH = re.compile(r"\b[0-9a-f]{64}\b")
 TEXT_FLOAT = re.compile(r"(?<![A-Za-z0-9_.])(-?[0-9]+)\.0(?![A-Za-z0-9_.])")
 TEXT_CODE = re.compile(r"(<summary>Code version</summary><pre>).*?(</pre>)", re.S)
+# A re-check command quotes a path only where the checkout's location needs it; the fixture must not depend on that
+QUOTED_PATH = re.compile(r"'(<(?:RUNS|REPO)>[^']*)'")
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -65,7 +67,7 @@ def sha(text: str) -> str:
 
 def normalize(value, roots: dict[str, str]):
     """What both runtimes must agree on: integral floats as ints (JSON numbers carry no type in JavaScript),
-    machine paths as placeholders, long strings as their digest, runtime-specific keys dropped."""
+    machine paths as unquoted placeholders, long strings as their digest, runtime-specific keys dropped."""
     if isinstance(value, bool) or value is None:
         return value
     if isinstance(value, float):
@@ -75,6 +77,7 @@ def normalize(value, roots: dict[str, str]):
     if isinstance(value, str):
         for path, name in roots.items():
             value = value.replace(path, name)
+        value = QUOTED_PATH.sub(r"\1", value)
         return value if len(value) <= LONG else f"<sha256:{sha(value)[:16]} len:{len(value)}>"
     if isinstance(value, list):
         return [normalize(v, roots) for v in value]

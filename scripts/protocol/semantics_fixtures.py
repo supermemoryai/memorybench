@@ -8,7 +8,9 @@ inputs built to reach their edge cases:
 - `json.loads(json_repair.repair_json(text))`, BEAM's fallback for judge replies that are not valid JSON, on
   malformed JSON and on random mutations of it;
 - `scipy.stats.kendalltau(x, y).statistic`, BEAM's event-ordering score, on rankings with and without ties;
-- `np.sum` and `np.mean` of float64 arrays of every length up to past NumPy's pairwise-summation block sizes.
+- `np.sum` and `np.mean` of float64 arrays of every length up to past NumPy's pairwise-summation block sizes;
+- `shlex.quote`, which writes the paths in a run's recorded re-check commands, on paths with spaces, quotes and
+  non-ASCII letters.
 
 src/protocol/tests/semantics.test.ts recomputes all of it.
 
@@ -20,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import shlex
 import sys
 from importlib import metadata
 from pathlib import Path
@@ -132,6 +135,14 @@ def np_sum_cases(rng: random.Random) -> list:
     return out
 
 
+def shell_quote_cases(rng: random.Random, n: int) -> list:
+    pieces = ["/", "/", "a", "Z", "9", "_", "-", ".", "+", "=", ":", ",", "@", "%", " ", "'", '"', "$", "~", "(", "\\",
+              "\n", "é", "中", "\U0001f600", "runs", "final1-lme"]
+    cases = ["", "/", "plain/path.json", "has space/x", "it's", "''", "a'b'c", "/tmp/é"]
+    cases += ["".join(rng.choice(pieces) for _ in range(rng.randint(1, 12))) for _ in range(n)]
+    return [[text, shlex.quote(text)] for text in cases]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seed", type=int, default=20261207)
@@ -147,6 +158,7 @@ def main() -> None:
         "json_repair": json_repair_cases(rng, 3000),
         "kendalltau": kendalltau_cases(rng, 2000),
         "np_sum": np_sum_cases(rng),
+        "shell_quote": shell_quote_cases(rng, 500),
     }
     args.out.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(args.out, {k: len(v) for k, v in out.items() if isinstance(v, list)})

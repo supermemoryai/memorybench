@@ -366,7 +366,7 @@
     "report/q/e47becba.html": "569d8c1499fdda1f",
     "report/q/gpt4_59149c77.html": "e844aeaf4dd29ce4",
     "report/q/gpt4_70e84552_abs.html": "2e14e0e0b357d77f",
-    "scores.json": "83da0c74e54ce129"
+    "scores.json": "4cc09943176a4c74"
    },
    "ledger": [
     "f18263ea9b0c0e2c",
@@ -3761,7 +3761,7 @@
       "official/hypotheses.jsonl",
       "official/hypotheses.jsonl.eval-results-gpt-4o"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py' <RUNS>/ordered1-lme/official/hypotheses.jsonl.eval-results-gpt-4o '<REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json'",
+     "recheck": "python <REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py <RUNS>/ordered1-lme/official/hypotheses.jsonl.eval-results-gpt-4o <REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json",
      "recheck_note": "print_qa_metrics.py asserts that every label was produced by gpt-4o-2024-08-06 under that exact name. It stops on a run whose judge was replaced, and on one whose judge was reached through a router that reports the model under a prefixed name."
     }
    }
@@ -4120,7 +4120,7 @@
     "report/q/e47becba.html": "7100e2fbca61e9ed",
     "report/q/gpt4_59149c77.html": "a18ef29b1e97a83f",
     "report/q/gpt4_70e84552_abs.html": "14dd7bb169549b3f",
-    "scores.json": "c1d6fbbf54cc4cfb"
+    "scores.json": "ebd3dc06e8493bd0"
    },
    "ledger": [
     "b2cee2fcdfdcd20c",
@@ -4326,7 +4326,7 @@
       "official/hypotheses.jsonl",
       "official/hypotheses.jsonl.eval-results-gpt-4o"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py' <RUNS>/final1-lme-sol/official/hypotheses.jsonl.eval-results-gpt-4o '<REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json'",
+     "recheck": "python <REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py <RUNS>/final1-lme-sol/official/hypotheses.jsonl.eval-results-gpt-4o <REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json",
      "recheck_note": "print_qa_metrics.py asserts that every label was produced by gpt-4o-2024-08-06 under that exact name. It stops on a run whose judge was replaced, and on one whose judge was reached through a router that reports the model under a prefixed name."
     }
    }
@@ -4685,7 +4685,7 @@
     "report/q/e47becba.html": "0e046cfd778ec375",
     "report/q/gpt4_59149c77.html": "d574d24cf381d512",
     "report/q/gpt4_70e84552_abs.html": "6556fda4c78ffacf",
-    "scores.json": "249be5fcd2d62022"
+    "scores.json": "17b07a59975ef01b"
    },
    "ledger": [
     "b2cee2fcdfdcd20c",
@@ -4891,7 +4891,7 @@
       "official/hypotheses.jsonl",
       "official/hypotheses.jsonl.eval-results-gpt-4o"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py' <RUNS>/final1-lme-sonnet/official/hypotheses.jsonl.eval-results-gpt-4o '<REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json'",
+     "recheck": "python <REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py <RUNS>/final1-lme-sonnet/official/hypotheses.jsonl.eval-results-gpt-4o <REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json",
      "recheck_note": "print_qa_metrics.py asserts that every label was produced by gpt-4o-2024-08-06 under that exact name. It stops on a run whose judge was replaced, and on one whose judge was reached through a router that reports the model under a prefixed name."
     }
    }
@@ -5257,7 +5257,7 @@
     "report/q/e47becba.html": "26b7c3c842e5a63d",
     "report/q/gpt4_59149c77.html": "52cd3dd06ddf8252",
     "report/q/gpt4_70e84552_abs.html": "eab79f767afd3309",
-    "scores.json": "d043d42681a0df18"
+    "scores.json": "5dbd6d25b3d6a733"
    },
    "ledger": [
     "848ab4dae7df4850",
@@ -5425,7 +5425,7 @@
       "official/hypotheses.jsonl",
       "official/hypotheses.jsonl.eval-results-gpt-4o"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py' <RUNS>/rejudge-lme-sol-luna/official/hypotheses.jsonl.eval-results-gpt-4o '<REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json'",
+     "recheck": "python <REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py <RUNS>/rejudge-lme-sol-luna/official/hypotheses.jsonl.eval-results-gpt-4o <REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json",
      "recheck_note": "print_qa_metrics.py asserts that every label was produced by gpt-4o-2024-08-06 under that exact name. It stops on a run whose judge was replaced, and on one whose judge was reached through a router that reports the model under a prefixed name."
     }
    }
@@ -5791,7 +5791,7 @@
     "report/q/e47becba.html": "54ab094aaa519614",
     "report/q/gpt4_59149c77.html": "ad762b43099b78ea",
     "report/q/gpt4_70e84552_abs.html": "40e3069dcef64b62",
-    "scores.json": "85cc391e02eae4b7"
+    "scores.json": "56613551e376d8ab"
    },
    "ledger": [
     "601e53315f916eea",
@@ -5959,7 +5959,7 @@
       "official/hypotheses.jsonl",
       "official/hypotheses.jsonl.eval-results-gpt-4o"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py' <RUNS>/rejudge-lme-sol-sol62/official/hypotheses.jsonl.eval-results-gpt-4o '<REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json'",
+     "recheck": "python <REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py <RUNS>/rejudge-lme-sol-sol62/official/hypotheses.jsonl.eval-results-gpt-4o <REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json",
      "recheck_note": "print_qa_metrics.py asserts that every label was produced by gpt-4o-2024-08-06 under that exact name. It stops on a run whose judge was replaced, and on one whose judge was reached through a router that reports the model under a prefixed name."
     }
    }
@@ -6325,7 +6325,7 @@
     "report/q/e47becba.html": "ec4e85a9193a181b",
     "report/q/gpt4_59149c77.html": "735b9ab0eccbb63a",
     "report/q/gpt4_70e84552_abs.html": "079cfc8000bc47a9",
-    "scores.json": "693d99a129cddcd9"
+    "scores.json": "592c1c05e626e6ff"
    },
    "ledger": [
     "250c3de8aa2f1135",
@@ -6493,7 +6493,7 @@
       "official/hypotheses.jsonl",
       "official/hypotheses.jsonl.eval-results-gpt-4o"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py' <RUNS>/rejudge-lme-sonnet-luna/official/hypotheses.jsonl.eval-results-gpt-4o '<REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json'",
+     "recheck": "python <REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py <RUNS>/rejudge-lme-sonnet-luna/official/hypotheses.jsonl.eval-results-gpt-4o <REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json",
      "recheck_note": "print_qa_metrics.py asserts that every label was produced by gpt-4o-2024-08-06 under that exact name. It stops on a run whose judge was replaced, and on one whose judge was reached through a router that reports the model under a prefixed name."
     }
    }
@@ -6859,7 +6859,7 @@
     "report/q/e47becba.html": "ccb3d880d95a8806",
     "report/q/gpt4_59149c77.html": "083b22c4b055150f",
     "report/q/gpt4_70e84552_abs.html": "4f08dadc11c7f69f",
-    "scores.json": "ca573cfb04ce6926"
+    "scores.json": "1d23e9bba9a63316"
    },
    "ledger": [
     "4542fb999988b07d",
@@ -7027,7 +7027,7 @@
       "official/hypotheses.jsonl",
       "official/hypotheses.jsonl.eval-results-gpt-4o"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py' <RUNS>/rejudge-lme-sonnet-sol62/official/hypotheses.jsonl.eval-results-gpt-4o '<REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json'",
+     "recheck": "python <REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py <RUNS>/rejudge-lme-sonnet-sol62/official/hypotheses.jsonl.eval-results-gpt-4o <REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json",
      "recheck_note": "print_qa_metrics.py asserts that every label was produced by gpt-4o-2024-08-06 under that exact name. It stops on a run whose judge was replaced, and on one whose judge was reached through a router that reports the model under a prefixed name."
     }
    }
@@ -7274,7 +7274,7 @@
     "report/q/e47becba.html": "105cac69578433ee",
     "report/q/gpt4_59149c77.html": "0803a9aab83b219a",
     "report/q/gpt4_70e84552_abs.html": "cd0c8423dc3b864a",
-    "scores.json": "44fa3e974b60f2f6"
+    "scores.json": "4f595a4e990ab08e"
    },
    "ledger": [
     "578523a1a56349ec",
@@ -8418,7 +8418,7 @@
       "official/hypotheses.jsonl",
       "official/hypotheses.jsonl.eval-results-gpt-4o"
      ],
-     "recheck": "python '<REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py' <RUNS>/template-lme/official/hypotheses.jsonl.eval-results-gpt-4o '<REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json'",
+     "recheck": "python <REPO>/data/protocol/cache/longmemeval_code/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/print_qa_metrics.py <RUNS>/template-lme/official/hypotheses.jsonl.eval-results-gpt-4o <REPO>/data/protocol/cache/longmemeval_data/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_s_cleaned.json",
      "recheck_note": "print_qa_metrics.py asserts that every label was produced by gpt-4o-2024-08-06 under that exact name. It stops on a run whose judge was replaced, and on one whose judge was reached through a router that reports the model under a prefixed name."
     }
    }

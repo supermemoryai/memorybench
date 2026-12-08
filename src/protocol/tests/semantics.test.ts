@@ -1,7 +1,7 @@
 /**
  * The Python library behaviour the scores depend on, recorded from Python on adversarial inputs by
  * scripts/protocol/semantics_fixtures.py (in the history before the Python runner was removed): LoCoMo's
- * normalize_answer, json_repair, scipy's kendalltau and NumPy's sum and mean.
+ * normalize_answer, json_repair, scipy's kendalltau, NumPy's sum and mean, and shlex.quote.
  */
 
 import { describe, expect, test } from "bun:test"
@@ -10,6 +10,7 @@ import { join } from "path"
 import { kendallTauB } from "../../benchmarks/beam/compute-metrics"
 import { normalizeAnswer } from "../../benchmarks/locomo/protocol"
 import { jsonRepairLoads } from "../json-repair"
+import { shellPath } from "../official"
 import { npMean, npSum, pyFloatRepr, pyJsonDumps } from "../pycompat"
 import { FIXTURES } from "./parity"
 
@@ -19,6 +20,7 @@ interface Fixture {
   json_repair: [string, string][]
   kendalltau: [number[], number[], string][]
   np_sum: [number[], string, string | null][]
+  shell_quote: [string, string][]
 }
 
 const fixture: Fixture = JSON.parse(readFileSync(join(FIXTURES, "semantics.json"), "utf8"))
@@ -54,5 +56,10 @@ describe(`Python semantics (${versions.join(", ")})`, () => {
         pyFloatRepr(npSum(xs)) !== sum || (mean !== null && pyFloatRepr(npMean(xs)) !== mean)
     )
     expect(wrong.slice(0, 10).map(([xs, sum, mean]) => [xs.length, sum, mean])).toEqual([])
+  })
+
+  test(`shlex.quote on ${fixture.shell_quote.length} paths`, () => {
+    const wrong = fixture.shell_quote.filter(([text, want]) => shellPath(text) !== want)
+    expect(wrong.slice(0, 10)).toEqual([])
   })
 })

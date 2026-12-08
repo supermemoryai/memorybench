@@ -443,7 +443,7 @@
     "report/q/f05d1f2b-5b05-4386-8f32-1c0545cd1763.html": "f107c848b5e33220",
     "report/q/f37d8c46-65c5-4f09-a376-77db8a48f0dd.html": "0a87fb905b12a648",
     "report/q/ffb30df6-4265-44db-8bf4-edc6e3745445.html": "1ede68653fc58b6b",
-    "scores.json": "186ff011d22bd4ac"
+    "scores.json": "765bb7f48c9cdbfe"
    },
    "ledger": [
     "58ac504ce862058b",
@@ -1723,7 +1723,7 @@
       "official/retrieval_recall_details.json",
       "official/ground_truth_subset.json"
      ],
-     "recheck": "<sha256:1f23565093a37fbd len:485>",
+     "recheck": "<sha256:5a7fbad62aff0f07 len:481>",
      "recheck_output": "official/eval/atm_gpt-5-mini_summary.json",
      "recheck_note": "Needs the authors' requirements (requests, tqdm). Uses the recorded judge verdicts and calls no model; delete official/eval/llm_judge_gpt-5-mini.json first to have the authors' script judge the open_end answers again (needs OPENAI_API_KEY)."
     }
@@ -2176,7 +2176,7 @@
     "report/q/f05d1f2b-5b05-4386-8f32-1c0545cd1763.html": "c3183c505d54aafe",
     "report/q/f37d8c46-65c5-4f09-a376-77db8a48f0dd.html": "559ce243dad5393c",
     "report/q/ffb30df6-4265-44db-8bf4-edc6e3745445.html": "ba9312c30b8dc236",
-    "scores.json": "cd83b4f20c76b20c"
+    "scores.json": "52430b6eeaa6e526"
    },
    "ledger": [
     "c5bdb57b9636d488",
@@ -2696,7 +2696,7 @@
       "official/retrieval_recall_details.json",
       "official/ground_truth_subset.json"
      ],
-     "recheck": "<sha256:b62c3ee4c6e61db6 len:488>",
+     "recheck": "<sha256:b850e24324bb907a len:484>",
      "recheck_output": "official/eval/atm_gpt-5-mini_summary.json",
      "recheck_note": "Needs the authors' requirements (requests, tqdm). Uses the recorded judge verdicts and calls no model; delete official/eval/llm_judge_gpt-5-mini.json first to have the authors' script judge the open_end answers again (needs OPENAI_API_KEY)."
     }
@@ -3149,7 +3149,7 @@
     "report/q/f05d1f2b-5b05-4386-8f32-1c0545cd1763.html": "dd5ffbbe7825b670",
     "report/q/f37d8c46-65c5-4f09-a376-77db8a48f0dd.html": "174063c198e45cb3",
     "report/q/ffb30df6-4265-44db-8bf4-edc6e3745445.html": "4efda2bf427d350a",
-    "scores.json": "ed406d3c8cda4689"
+    "scores.json": "5cc49009f7c94070"
    },
    "ledger": [
     "c5bdb57b9636d488",
@@ -3663,7 +3663,7 @@
       "official/retrieval_recall_details.json",
       "official/ground_truth_subset.json"
      ],
-     "recheck": "<sha256:9a95acf7d66a5971 len:497>",
+     "recheck": "<sha256:5bcd6bd832c5425c len:493>",
      "recheck_output": "official/eval/atm_gpt-5-mini_summary.json",
      "recheck_note": "Needs the authors' requirements (requests, tqdm). Uses the recorded judge verdicts and calls no model; delete official/eval/llm_judge_gpt-5-mini.json first to have the authors' script judge the open_end answers again (needs OPENAI_API_KEY)."
     }
