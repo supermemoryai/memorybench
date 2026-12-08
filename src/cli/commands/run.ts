@@ -6,10 +6,11 @@ import { PHASE_ORDER, getPhasesFromPhase } from "../../types/checkpoint"
 import { orchestrator, CheckpointManager } from "../../orchestrator"
 import { getAvailableProviders } from "../../providers"
 import { getAvailableBenchmarks, isProtocolOnlyBenchmark } from "../../benchmarks"
+import { PUBLISHED_CONFIGS } from "../../protocol/registry"
 import { listAvailableModels, DEFAULT_ANSWERING_MODEL } from "../../utils/models"
 import { logger } from "../../utils/logger"
 import { existsSync, readFileSync } from "fs"
-import { runProtocol } from "./protocol"
+import { runProtocol, runPublished } from "./protocol"
 
 const DEFAULT_JUDGE_MODEL = "gpt-4o"
 
@@ -30,6 +31,30 @@ interface RunArgs {
   config?: string
   stage?: string
   runsDir?: string
+  /** No -r was passed: `runId` is a generated one */
+  runIdGenerated?: boolean
+}
+
+/**
+ * `run -p supermemory -b <benchmark>` with none of the standard pipeline's options is the benchmark's published
+ * protocol. Any of those options (a judge, a model, sampling, ...) keeps the standard pipeline, as before.
+ */
+function isPublishedRun(parsed: RunArgs): boolean {
+  const standardOptions =
+    parsed.judgeModel ??
+    parsed.answeringModel ??
+    parsed.limit ??
+    parsed.sample ??
+    parsed.sampleType ??
+    parsed.fromPhase ??
+    parsed.concurrency ??
+    parsed.providerConfig ??
+    parsed.force
+  return (
+    parsed.provider === "supermemory" &&
+    (parsed.benchmark ?? "") in PUBLISHED_CONFIGS &&
+    standardOptions === undefined
+  )
 }
 
 /** Accepts inline JSON or a path to a JSON file */
@@ -130,6 +155,7 @@ export function parseRunArgs(args: string[]): RunArgs | null {
 
   if (!parsed.runId) {
     parsed.runId = generateRunId()
+    parsed.runIdGenerated = true
   }
 
   if (Object.keys(concurrency).length > 0) {
@@ -149,6 +175,9 @@ export async function runCommand(args: string[]): Promise<void> {
     )
     console.log("  Continue run:   bun run src/index.ts run -r <runId> [-j <judge>] [-m <model>]")
     console.log("  From phase:     bun run src/index.ts run -r <runId> -f <phase>")
+    console.log(
+      `  Published run:  bun run src/index.ts run -p supermemory -b <${Object.keys(PUBLISHED_CONFIGS).join("|")}> [-r <runId>] [--stage <stages>]`
+    )
     console.log(
       "  Protocol run:   bun run src/index.ts run -c <config.toml> -r <runId> [-p supermemory] [-b <benchmark>] [--stage <stages>] [--runs-dir <dir>]"
     )
@@ -176,7 +205,8 @@ export async function runCommand(args: string[]): Promise<void> {
       "  --provider-config X    Provider settings as JSON or a JSON file path (stored with the run)"
     )
     console.log(
-      "  -c, --config           A published protocol's run config (src/benchmarks/<name>/configs/*.toml); required for beam and atmbench"
+      "  -c, --config           A published protocol's run config (src/benchmarks/<name>/configs/*.toml). Without it and without the options above,\n" +
+        "                         -p supermemory runs the config behind the benchmark's published number; with any of them, the standard pipeline"
     )
     console.log(
       "  --stage                Protocol runs: all (default) or a comma list of plan, ingest, await, freeze, answer, judge, score"
@@ -202,6 +232,16 @@ export async function runCommand(args: string[]): Promise<void> {
   }
 
   const checkpointManager = new CheckpointManager()
+
+  if (isPublishedRun(parsed) && !checkpointManager.exists(parsed.runId)) {
+    process.exitCode = await runPublished(parsed.benchmark as BenchmarkName, {
+      runId: parsed.runIdGenerated ? undefined : parsed.runId,
+      provider: parsed.provider,
+      stage: parsed.stage,
+      runsDir: parsed.runsDir,
+    })
+    return
+  }
 
   // Check if run exists
   if (checkpointManager.exists(parsed.runId)) {
@@ -245,7 +285,7 @@ export async function runCommand(args: string[]): Promise<void> {
 
     if (isProtocolOnlyBenchmark(parsed.benchmark)) {
       console.error(
-        `${parsed.benchmark} runs only under its published protocol: pass --config src/benchmarks/${parsed.benchmark}/configs/<file>.toml`
+        `${parsed.benchmark} runs only under its published protocol, with Supermemory: run -p supermemory -b ${parsed.benchmark}, or pass --config src/benchmarks/${parsed.benchmark}/configs/<file>.toml`
       )
       return
     }

@@ -38,7 +38,8 @@ Examples:
   bun run src/index.ts run -p supermemory -b locomo -j gpt-4o -r run1
   bun run src/index.ts run -p supermemory -b locomo -j gpt-4o -r run1 -m sonnet-4.5
   bun run src/index.ts run -p mem0 -b longmemeval -j gemini-2.5-flash -r run2 -m opus-4.5
-  bun run src/index.ts run -p supermemory -b beam -c src/benchmarks/beam/configs/beam100k.toml -r beam100k
+  bun run src/index.ts run -p supermemory -b beam                   # the published protocol (also longmemeval, locomo, atmbench)
+  bun run src/index.ts run -c src/benchmarks/beam/configs/beam100k-sol.toml -r final1-beam100k-sol
   bun run src/index.ts run -p filesystem -b locomo -j gpt-4o -r run-fs
   bun run src/index.ts run -p rag -b locomo -j gpt-4o -r run-rag
   bun run src/index.ts compare -p supermemory,filesystem,rag -b locomo -j gpt-4o -r compare1

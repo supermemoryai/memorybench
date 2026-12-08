@@ -5,9 +5,9 @@
  */
 
 import { existsSync, readFileSync } from "fs"
-import { join, resolve } from "path"
+import { basename, join, resolve } from "path"
 import { createProvider, getAvailableProviders } from "../../providers"
-import { fetchAll, RUNS } from "../../protocol/official"
+import { fetchAll, RUNS, SRC } from "../../protocol/official"
 import {
   type Config,
   ProtocolRun,
@@ -16,9 +16,10 @@ import {
   type Stage,
   StageError,
 } from "../../protocol/pipeline"
-import { PROTOCOL_BENCHMARKS, protocolFactory } from "../../protocol/registry"
+import { PROTOCOL_BENCHMARKS, PUBLISHED_CONFIGS, protocolFactory } from "../../protocol/registry"
 import { buildReport } from "../../protocol/report"
 import { verifyRun } from "../../protocol/verify"
+import type { BenchmarkName } from "../../types/benchmark"
 import type { ProviderName } from "../../types/provider"
 
 export interface ProtocolRunArgs {
@@ -90,6 +91,30 @@ export async function runProtocol(args: ProtocolRunArgs): Promise<number> {
   return 0
 }
 
+/**
+ * Runs a benchmark's published configs in order, stopping at the first that fails. A run id defaults to the
+ * config's name, so repeating the command resumes the run; BEAM's tiers get `<run id>-<config name>`.
+ */
+export async function runPublished(
+  benchmark: BenchmarkName,
+  args: Omit<ProtocolRunArgs, "config" | "benchmark">
+): Promise<number> {
+  const configs = PUBLISHED_CONFIGS[benchmark] ?? []
+  for (const file of configs) {
+    const name = basename(file, ".toml")
+    const runId = !args.runId ? name : configs.length > 1 ? `${args.runId}-${name}` : args.runId
+    console.log(`Published protocol: src/benchmarks/${file}, run id ${runId}`)
+    const code = await runProtocol({
+      ...args,
+      config: join(SRC, "benchmarks", file),
+      benchmark,
+      runId,
+    })
+    if (code !== 0) return code
+  }
+  return 0
+}
+
 /** The protocol hooks a finished run was made with, rebuilt from the run's own manifest */
 function protocolOf(runDir: string) {
   const manifest = readJson(join(runDir, "manifest.json"))
@@ -98,6 +123,7 @@ function protocolOf(runDir: string) {
 }
 
 const USAGE = `Usage:
+  bun run src/index.ts run -p supermemory -b <benchmark>  the run behind the benchmark's published number
   bun run src/index.ts run -c <config.toml> -r <run id> [--stage <stages>] [--runs-dir <dir>]
   bun run src/index.ts protocol fetch [--source <name>]   download the pinned datasets and official files (sha256-checked)
   bun run src/index.ts protocol verify <run dir>          re-check a finished run from its recorded files
