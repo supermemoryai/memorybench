@@ -330,6 +330,12 @@ export class CheckpointManager {
     if (!source) {
       throw new Error(`Source checkpoint not found: ${sourceRunId}`)
     }
+    if (existsSync(join(this.getRunPath(sourceRunId), "manifest.json"))) {
+      // Its plan, ledger and traces stay with the run; a new run reuses them by naming it in its settings
+      throw new Error(
+        `${sourceRunId} runs under a benchmark's protocol: start the new run from settings that name it in [run] ingest_from or answers_from`
+      )
+    }
 
     // Get the index of the phase to start from
     const fromIndex = PHASE_ORDER.indexOf(fromPhase)

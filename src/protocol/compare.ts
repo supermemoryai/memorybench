@@ -1,11 +1,10 @@
 /**
- * Two finished protocol runs, question by question: each run's mean score over the questions both scored, how
+ * Two finished runs under a protocol, question by question: each run's mean score over the questions both scored, how
  * many questions changed in each direction, and the questions that changed. With `judge_runs > 1` a question's
  * score is the mean over its judge runs.
  */
 
-import { readdirSync } from "fs"
-import { basename, join } from "path"
+import { basename } from "path"
 import { openRun } from "./files"
 import { pyEqual, pyFormatFixed, pySplit, pyStr, pySum } from "./pycompat"
 

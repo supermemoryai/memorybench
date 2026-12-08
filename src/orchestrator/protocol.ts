@@ -37,6 +37,7 @@ import type {
   Trace,
 } from "../types/protocol"
 import type { ConcurrencyConfig } from "../types/concurrency"
+import type { RunCheckpoint } from "../types/checkpoint"
 import { buildContextString } from "../types/prompts"
 import { formatContext, formatProfile, type ContextOptions } from "../protocol/context"
 import {
@@ -615,7 +616,9 @@ export class ProtocolContext {
       ledger_seq: this.ledger.seq,
       ledger_head: this.ledger.head,
       statement:
-        "Every document reported status=done and dreamingStatus=done before this point. " +
+        (this.store
+          ? "Every document reported status=done and dreamingStatus=done before this point. "
+          : "The provider reported every container indexed before this point. ") +
         "No search or reader call was made before it and no document is ingested after it.",
       // In plan order, also where a container key is all digits
       units: pyDict(units),
@@ -899,6 +902,13 @@ export class ProtocolContext {
   }
 
   // ------------------------------------------------------------------------------------------ score
+
+  /** True once every planned question is judged */
+  complete(checkpoint: RunCheckpoint): boolean {
+    return this.plan.questions.every(
+      (pq: any) => checkpoint.questions[pq.qid]?.phases.evaluate.status === "completed"
+    )
+  }
 
   /** The official scores, over every planned question. Throws while any of them is not judged. */
   scores(): Record<string, unknown> {

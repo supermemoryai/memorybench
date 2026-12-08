@@ -284,7 +284,8 @@ export class Orchestrator {
         checkpoint.dataSourceRunId = protocol.storeRunId
         checkpoint.judge = String(protocol.cfg.benchmark?.judge_model_override ?? "official")
         checkpoint.answeringModel = protocol.cfg.reader.model
-        checkpoint.concurrency = concurrency ?? protocol.concurrency()
+        // Workers per phase come from the settings file; without one, from the provider as for any run
+        checkpoint.concurrency = concurrency ?? (given ? protocol.concurrency() : undefined)
       }
 
       for (const q of questionsToInit) {
@@ -384,7 +385,9 @@ export class Orchestrator {
 
     if (phases.includes("report")) {
       const report = generateReport(benchmark, checkpoint)
-      if (protocol) report.official = protocol.scores()
+      // Official scores are over every planned question; until all are judged the report has none
+      if (protocol?.complete(checkpoint)) report.official = protocol.scores()
+      else if (protocol) logger.warn("No official scores yet: not every planned question is judged")
       saveReport(report, runDir)
       if (!logger.silent) printReport(report)
     }

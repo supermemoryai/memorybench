@@ -12,7 +12,7 @@
  *   5. LongMemEval-S and LoCoMo: every judge request carries the authors' prompt for that question.
  */
 
-import { existsSync, readdirSync } from "fs"
+import { existsSync } from "fs"
 import { dirname, join } from "path"
 import { ACCURACY_PROMPT } from "../benchmarks/locomo/protocol-prompts"
 import { anscheckPrompt } from "../benchmarks/longmemeval/protocol"
