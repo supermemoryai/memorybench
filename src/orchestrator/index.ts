@@ -398,8 +398,19 @@ export class Orchestrator {
     if (phases.includes("report")) {
       const report = generateReport(benchmark, checkpoint)
       // Official scores are over every planned question; until all are judged the report has none
-      if (protocol?.complete(checkpoint)) report.official = protocol.scores()
-      else if (protocol) logger.warn("No official scores yet: not every planned question is judged")
+      if (protocol?.complete(checkpoint)) {
+        report.official = protocol.scores()
+        // The run's score, wherever one number is shown, is the headline of the authors' aggregation
+        const results = report.official.results as Record<string, unknown>
+        const metric = String(results.headline)
+        if (typeof results[metric] === "number") {
+          checkpoint.official = { metric, value: results[metric] }
+          report.summary.accuracy = results[metric]
+          report.summary.metric = metric
+          this.checkpointManager.save(checkpoint)
+        }
+      } else if (protocol)
+        logger.warn("No official scores yet: not every planned question is judged")
       saveReport(report, runDir)
       if (!logger.silent) printReport(report)
     }

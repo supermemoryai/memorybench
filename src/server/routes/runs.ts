@@ -11,6 +11,7 @@ import type { PhaseId, SamplingConfig } from "../../types/checkpoint"
 import type { ConcurrencyConfig } from "../../types/concurrency"
 import { getPhasesFromPhase, PHASE_ORDER } from "../../types/checkpoint"
 import { readJson, resultPath } from "../../protocol/files"
+import { runScore } from "../../orchestrator/score"
 
 const checkpointManager = new CheckpointManager()
 
@@ -44,16 +45,7 @@ export async function handleRunsRoutes(req: Request, url: URL): Promise<Response
         if (!checkpoint) return null
         const summary = checkpointManager.getSummary(checkpoint)
 
-        // Calculate accuracy from checkpoint questions
-        const questions = Object.values(checkpoint.questions)
-        const evaluatedQuestions = questions.filter(
-          (q: any) => q.phases?.evaluate?.status === "completed"
-        )
-        const correctCount = evaluatedQuestions.filter(
-          (q: any) => q.phases?.evaluate?.score === 1
-        ).length
-        const accuracy =
-          evaluatedQuestions.length > 0 ? correctCount / evaluatedQuestions.length : null
+        const accuracy = runScore(checkpoint)
 
         return {
           runId,

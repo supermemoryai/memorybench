@@ -6,6 +6,7 @@ import { CheckpointManager } from "../../orchestrator/checkpoint"
 import { createBenchmark } from "../../benchmarks"
 import type { BenchmarkName } from "../../types/benchmark"
 import { readJson } from "../../protocol/files"
+import { meanScore } from "../../orchestrator/score"
 
 const checkpointManager = new CheckpointManager()
 
@@ -131,7 +132,9 @@ export async function handleLeaderboardRoutes(req: Request, url: URL): Promise<R
       // Calculate accuracy from checkpoint if no report
       const questions = Object.values(checkpoint.questions)
       const correctCount = questions.filter((q: any) => q.phases?.evaluate?.score === 1).length
-      const accuracy = report?.summary?.accuracy ?? correctCount / summary.total
+      const scoreOf = (q: any): number | undefined => q.phases?.evaluate?.score
+      const accuracy =
+        report?.summary?.accuracy ?? checkpoint.official?.value ?? meanScore(questions.map(scoreOf))
 
       // Get provider code
       const providerCode = getProviderCode(checkpoint.provider)
@@ -142,19 +145,22 @@ export async function handleLeaderboardRoutes(req: Request, url: URL): Promise<R
       // Build by question type stats
       const byQuestionType: Record<string, { total: number; correct: number; accuracy: number }> =
         {}
+      const typeScores: Record<string, (number | undefined)[]> = {}
       for (const q of questions) {
         const qData = q as any
         const type = qData.questionType || "unknown"
         if (!byQuestionType[type]) {
           byQuestionType[type] = { total: 0, correct: 0, accuracy: 0 }
+          typeScores[type] = []
         }
         byQuestionType[type].total++
+        typeScores[type].push(scoreOf(qData))
         if (qData.phases?.evaluate?.score === 1) {
           byQuestionType[type].correct++
         }
       }
       for (const type of Object.keys(byQuestionType)) {
-        byQuestionType[type].accuracy = byQuestionType[type].correct / byQuestionType[type].total
+        byQuestionType[type].accuracy = meanScore(typeScores[type])
       }
 
       // Build evaluations from checkpoint if no report

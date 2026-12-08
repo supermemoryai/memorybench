@@ -8,6 +8,7 @@ import { getRunState } from "../runState"
 import type { ProviderName } from "../../types/provider"
 import type { BenchmarkName } from "../../types/benchmark"
 import type { SamplingConfig } from "../../types/checkpoint"
+import { runScore } from "../../orchestrator/score"
 
 const checkpointManager = new CheckpointManager()
 
@@ -198,16 +199,7 @@ export async function handleCompareRoutes(req: Request, url: URL): Promise<Respo
       const summary = checkpointManager.getSummary(checkpoint)
       const status = getRunStatus(checkpoint, summary)
 
-      // Calculate accuracy from checkpoint questions
-      const questions = Object.values(checkpoint.questions)
-      const evaluatedQuestions = questions.filter(
-        (q: any) => q.phases?.evaluate?.status === "completed"
-      )
-      const correctCount = evaluatedQuestions.filter(
-        (q: any) => q.phases?.evaluate?.score === 1
-      ).length
-      const accuracy =
-        evaluatedQuestions.length > 0 ? correctCount / evaluatedQuestions.length : null
+      const accuracy = runScore(checkpoint)
 
       return {
         provider: run.provider,

@@ -40,6 +40,7 @@ import {
 import { tmpdir } from "os"
 import { join, relative, sep } from "path"
 import { Orchestrator } from "../../orchestrator"
+import { runScore } from "../../orchestrator/score"
 import { PROTOCOL_BENCHMARKS } from "../../orchestrator/settings"
 import { logger } from "../../utils/logger"
 import type { Config } from "../files"
@@ -289,7 +290,15 @@ async function replayQuestions(dir: string, manifest: any, root: string) {
   const want = recordedFiles.map(currentName).sort()
   const got = recordedNames(out).sort()
   const differing = recordedFiles.filter((f) => !sameFile(dir, out, f, runId))
+  // The one number a run is shown by (report, run list, leaderboard) is the recorded official headline
+  const results = read(join(dir, "scores.json")).results
+  const shown = {
+    recorded: results[results.headline],
+    report: read(join(out, "report.json")).summary.accuracy,
+    runList: runScore(JSON.parse(readFileSync(join(out, "checkpoint.json"), "utf8"))),
+  }
   return {
+    shown,
     unknown,
     recorded: recordedDigests.sort(),
     sent: sentDigests.sort(),
@@ -409,6 +418,7 @@ describe.skipIf(!RUNS)("recorded runs replay through the orchestrator", () => {
               files: r.want.length,
               traces: r.traces,
               differing_files: r.differing.length,
+              shown_score: r.shown.report,
             })
           )
           expect(r.unknown.slice(0, 5)).toEqual([])
@@ -416,6 +426,8 @@ describe.skipIf(!RUNS)("recorded runs replay through the orchestrator", () => {
           expect(r.sent.join() === r.recorded.join()).toBe(true)
           expect(r.got).toEqual(r.want)
           expect(r.differing.slice(0, 10)).toEqual([])
+          expect(r.shown.report).toBe(r.shown.recorded)
+          expect(r.shown.runList).toBe(r.shown.recorded)
         } finally {
           rmSync(root, { recursive: true, force: true })
         }

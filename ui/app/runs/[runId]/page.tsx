@@ -217,7 +217,7 @@ export default function RunDetailPage() {
   const accuracy =
     report?.summary?.accuracy ??
     (evaluatedQuestions.length > 0
-      ? (evaluatedQuestions.filter((q) => q.phases.evaluate.score === 1).length /
+      ? (evaluatedQuestions.reduce((sum, q) => sum + (q.phases.evaluate.score || 0), 0) /
           evaluatedQuestions.length) *
         100
       : 0)

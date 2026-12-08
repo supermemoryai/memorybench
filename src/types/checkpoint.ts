@@ -129,6 +129,11 @@ export interface RunCheckpoint {
   sampling?: SamplingConfig
   targetQuestionIds?: string[]
   concurrency?: ConcurrencyConfig
+  /**
+   * Runs under a benchmark's protocol, once every planned question is judged: the headline of the authors' own
+   * aggregation, which is the run's score wherever one number is shown
+   */
+  official?: { metric: string; value: number }
   /** Provider settings for this run (e.g. search limit, threshold), applied on every resume */
   providerConfig?: Record<string, unknown>
   questions: Record<string, QuestionCheckpoint>

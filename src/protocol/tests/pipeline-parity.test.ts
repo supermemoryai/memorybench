@@ -17,6 +17,8 @@ import { join, resolve } from "path"
 import { Orchestrator } from "../../orchestrator"
 import { PROTOCOL_BENCHMARKS } from "../../orchestrator/settings"
 import { logger } from "../../utils/logger"
+import { runScore } from "../../orchestrator/score"
+import { readJson } from "../files"
 import { pyEqual, pyRepr } from "../pycompat"
 import { protocolFactory } from "../registry"
 import { buildReport } from "../report"
@@ -132,6 +134,14 @@ for (const family of families) {
           })
           if (error === null)
             expect({ id, verification }).toEqual({ id, verification: expected.verification })
+          // The one number a run is shown by (report, run list, leaderboard) is the official headline
+          if (expected.scores) {
+            const headline = expected.scores.results[expected.scores.results.headline]
+            const report = readJson(join(root, id, "report.json"))
+            const checkpoint = JSON.parse(readFileSync(join(root, id, "checkpoint.json"), "utf8"))
+            expect({ id, shown: report.summary.accuracy }).toEqual({ id, shown: headline })
+            expect({ id, shown: runScore(checkpoint) }).toEqual({ id, shown: headline })
+          }
         }
       } finally {
         rmSync(root, { recursive: true, force: true })
