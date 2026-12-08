@@ -30,7 +30,8 @@ Commands:
   status          Check run status
   serve           Start the web UI server
   dolphinbench    DolphinBench (agent + simulated apps); see src/benchmarks/dolphinbench/README.md
-  protocol        fetch | verify | report for runs under a benchmark's published protocol (run --config);
+  protocol        fetch | verify | report | audit | compare for runs under a benchmark's published protocol
+                  (run --config);
                   see src/protocol/README.md
   help            Show help (use 'help providers', 'help models', 'help benchmarks' for details)
 

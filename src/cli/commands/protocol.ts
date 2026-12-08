@@ -1,12 +1,14 @@
 /**
  * Runs under a benchmark's published protocol (src/protocol/README.md). `run --config <toml>` starts or resumes
- * one; `protocol fetch | verify | report` download the pinned files, re-check a finished run directory and write
- * its HTML report.
+ * one; `protocol fetch | verify | report | audit | compare` download the pinned files, re-check a finished run
+ * directory, write its HTML report, check it for answer leakage and compare two runs.
  */
 
 import { existsSync, readFileSync } from "fs"
 import { basename, join, resolve } from "path"
 import { createProvider, getAvailableProviders } from "../../providers"
+import { auditRun } from "../../protocol/audit"
+import { compareRuns } from "../../protocol/compare"
 import { fetchAll, RUNS, SRC } from "../../protocol/official"
 import {
   type Config,
@@ -128,6 +130,8 @@ const USAGE = `Usage:
   bun run src/index.ts protocol fetch [--source <name>]   download the pinned datasets and official files (sha256-checked)
   bun run src/index.ts protocol verify <run dir>          re-check a finished run from its recorded files
   bun run src/index.ts protocol report <run dir>          write an HTML report (an index and one page per question)
+  bun run src/index.ts protocol audit <run dir> [...]     check finished runs for answer leakage and judge-prompt changes
+  bun run src/index.ts protocol compare <run dir a> <run dir b> [--show <n>]   two finished runs, question by question
 
 Stages: all, or a comma list of ${STAGES.join(", ")}. Runs go to data/protocol/runs/<run id> by default.`
 
@@ -139,6 +143,30 @@ export async function protocolCommand(args: string[]): Promise<void> {
       console.log(`ok  ${source}:${path}  ->  ${local}`)
     }
     return
+  }
+  if (command === "compare" && rest.length >= 2) {
+    const i = rest.indexOf("--show")
+    const lines = compareRuns(resolve(rest[0]), resolve(rest[1]), i >= 0 ? Number(rest[i + 1]) : 8)
+    console.log(lines ? lines.join("\n") : "no questions in common")
+    process.exit(lines ? 0 : 1)
+  }
+  if (command === "audit" && rest.length) {
+    let failed = 0
+    for (const runDir of rest.map((p) => resolve(p))) {
+      const checks = auditRun(runDir)
+      const bad = checks.filter((c) => !c.ok)
+      failed += bad.length
+      console.log(`\n${basename(runDir)}: ${bad.length ? "PROBLEMS" : "OK"}`)
+      for (const c of checks) {
+        console.log(
+          `  ${c.ok ? "PASS" : "FAIL"}  ${c.check}` + (!c.ok && c.detail ? `  [${c.detail}]` : "")
+        )
+      }
+    }
+    console.log(
+      `\n${failed ? `${failed} CHECK(S) FAILED` : "ALL CHECKS PASSED"} across ${rest.length} run(s)`
+    )
+    process.exit(failed ? 1 : 0)
   }
   if ((command === "verify" || command === "report") && rest.length === 1) {
     const runDir = resolve(rest[0])
