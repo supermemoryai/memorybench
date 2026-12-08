@@ -6,9 +6,11 @@
  */
 
 import { afterAll, describe, expect, mock, test } from "bun:test"
-import { mkdtempSync, rmSync } from "fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
+import { parseIngestArgs } from "../../cli/commands/ingest"
+import { parseRunArgs } from "../../cli/commands/run"
 import * as providers from "../../providers"
 import type {
   IngestOptions,
@@ -22,6 +24,7 @@ import { logger } from "../../utils/logger"
 import { openRun, readJson } from "../files"
 import { readLedger } from "../ledger"
 import { protocolFactory } from "../registry"
+import { buildReport } from "../report"
 import { verifyRun } from "../verify"
 import { FAKE_ENV, LLM_HOST, json, tokens } from "./fakes"
 import { parityLLM, VirtualTime } from "./parity"
@@ -168,10 +171,83 @@ describe("a protocol benchmark with a provider's own ingest and search", () => {
 
       const verification = verifyRun(dir, bench.aggregate.bind(bench), bench.rowExtras?.bind(bench))
       expect(verification.checks.filter((c) => !c.ok)).toEqual([])
+
+      // Static HTML report renders non-document-store runs without crashing
+      const htmlIndex = buildReport(dir, bench.aggregate.bind(bench), bench.rowExtras?.bind(bench))
+      expect(existsSync(htmlIndex)).toBe(true)
+      expect(readFileSync(htmlIndex, "utf8")).toContain("Provider mem0.")
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   }, 120_000)
+
+  test("BEAM with benchmarkSettings loads the requested tier and resumes cleanly", async () => {
+    const { Orchestrator } = await import("../../orchestrator")
+    const root = mkdtempSync(join(tmpdir(), "provider-run-"))
+    const vt = new VirtualTime(1_800_000_000)
+    const llm = parityLLM("beam", "gpt-4o")
+    const runtime = {
+      env: { OPENAI_API_KEY: "sk-fake-key-for-offline-tests" },
+      sleep: vt.sleep,
+      clock: vt.time,
+      log: () => {},
+      fetch: async (url: string, init: RequestInit) => {
+        const u = new URL(url)
+        const body = typeof init.body === "string" ? JSON.parse(init.body) : {}
+        return u.host === "api.openai.com"
+          ? llm.handle({ method: init.method ?? "GET", url: u, body })
+          : json(599, { error: `offline test: unexpected host ${u.host}` })
+      },
+    }
+    try {
+      await new Orchestrator(root).run({
+        provider: "mem0",
+        benchmark: "beam",
+        judgeModel: "gpt-4o",
+        answeringModel: "gpt-4o",
+        runId: "mem0-beam-500k",
+        limit: 2,
+        benchmarkSettings: { tier: "500K" },
+        phases: ["ingest", "indexing"],
+        concurrency: { default: 1 },
+        runtime,
+      })
+      const dir = join(root, "mem0-beam-500k")
+      const plan = openRun(dir).plan()
+      expect(plan.units[0].key).toBe("500K-01")
+      expect(openRun(dir).manifest().config.benchmark).toEqual({ tier: "500K" })
+
+      // Resuming without passing benchmarkSettings again reads the recorded tier from manifest.json
+      await new Orchestrator(root).run({
+        provider: "mem0",
+        benchmark: "beam",
+        judgeModel: "gpt-4o",
+        answeringModel: "gpt-4o",
+        runId: "mem0-beam-500k",
+        concurrency: { default: 1 },
+        runtime,
+      })
+      const bench = protocolFactory("beam")({ tier: "500K" })
+      const verification = verifyRun(dir, bench.aggregate.bind(bench), bench.rowExtras?.bind(bench))
+      expect(verification.checks.filter((c) => !c.ok)).toEqual([])
+      const htmlIndex = buildReport(dir, bench.aggregate.bind(bench), bench.rowExtras?.bind(bench))
+      expect(existsSync(htmlIndex)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 120_000)
+
+  test("CLI accepts --preset with -b and no -p (defaults provider to supermemory)", () => {
+    const runParsed = parseRunArgs(["-b", "locomo", "--preset", "published"])
+    expect(runParsed).not.toBeNull()
+    expect(runParsed?.benchmark).toBe("locomo")
+    expect(runParsed?.preset).toBe("published")
+
+    const ingestParsed = parseIngestArgs(["-b", "locomo", "--preset", "published"])
+    expect(ingestParsed).not.toBeNull()
+    expect(ingestParsed?.benchmark).toBe("locomo")
+    expect(ingestParsed?.preset).toBe("published")
+  })
 
   test("ATM-Bench from a settings file: one archive for every question, each item one message", async () => {
     const { Orchestrator } = await import("../../orchestrator")

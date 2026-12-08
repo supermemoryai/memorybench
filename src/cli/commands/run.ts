@@ -200,7 +200,12 @@ export function parseRunArgs(args: string[]): RunArgs | null {
     }
   }
 
-  if (!parsed.runId && !parsed.config && (!parsed.provider || !parsed.benchmark)) {
+  if (
+    !parsed.runId &&
+    !parsed.config &&
+    !(parsed.preset && parsed.benchmark) &&
+    (!parsed.provider || !parsed.benchmark)
+  ) {
     return null
   }
 
@@ -287,7 +292,21 @@ export async function runCommand(args: string[]): Promise<void> {
     const provider = parsed.provider ?? "supermemory"
     if (!getAvailableProviders().includes(provider as ProviderName)) {
       console.error(`Invalid provider: ${provider}`)
+      process.exitCode = 1
       return
+    }
+    const ignoredFlags = [
+      parsed.judgeModel ? "-j/--judge" : "",
+      parsed.answeringModel ? "-m/--answering-model" : "",
+      parsed.limit ? "-l/--limit" : "",
+      parsed.sample ? "-s/--sample" : "",
+      parsed.providerConfig ? "--provider-config" : "",
+      parsed.benchmarkConfig ? "--benchmark-config" : "",
+    ].filter(Boolean)
+    if (ignoredFlags.length) {
+      logger.warn(
+        `Ignoring ${ignoredFlags.join(", ")}: --preset/--config uses the settings fixed in the TOML file`
+      )
     }
     for (const run of runs) {
       logger.info(`Settings: ${run.file}, run id ${run.runId}`)

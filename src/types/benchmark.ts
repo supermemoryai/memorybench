@@ -10,6 +10,8 @@ export interface BenchmarkConfig {
   dataPath?: string
   /** Opt-in: load the benchmark as its authors' protocol defines it; the standard methods then serve that form */
   protocol?: ProtocolSelection
+  /** [benchmark] settings when a benchmark that exists only under its protocol is loaded without a settings file */
+  benchmarkSettings?: Record<string, unknown>
 }
 
 export interface QuestionFilter {

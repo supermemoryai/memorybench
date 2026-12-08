@@ -94,7 +94,7 @@ function flatten(results: Record<string, unknown>, prefix = ""): [string, unknow
   return rows
 }
 
-function questionPage(t: Trace, ledgerNote: string): string {
+function questionPage(t: Trace, ledgerNote: string, providerName?: string): string {
   const judge = t.judge ?? {}
   const score = judge.score ?? 0
   const parts = [
@@ -112,11 +112,18 @@ function questionPage(t: Trace, ledgerNote: string): string {
     )
   }
   const search = t.search ?? {}
-  parts.push("<h2>1. Search request sent to Supermemory</h2>")
-  parts.push(
-    `<p class='muted'>POST /ns/${e(t.namespace)}/search &middot; ledger record ${e("ledger_seq" in search ? search.ledger_seq : search.attempt_seqs)}` +
-      ` &middot; ${e(search.latency_ms)} ms</p><pre>${j(search.request ?? null)}</pre>`
-  )
+  if (providerName) {
+    parts.push(`<h2>1. Search request sent to ${e(providerName)}</h2>`)
+    parts.push(
+      `<p class='muted'>container ${e(t.namespace)}</p><pre>${j(search.request ?? null)}</pre>`
+    )
+  } else {
+    parts.push("<h2>1. Search request sent to Supermemory</h2>")
+    parts.push(
+      `<p class='muted'>POST /ns/${e(t.namespace)}/search &middot; ledger record ${e("ledger_seq" in search ? search.ledger_seq : search.attempt_seqs)}` +
+        ` &middot; ${e(search.latency_ms)} ms</p><pre>${j(search.request ?? null)}</pre>`
+    )
+  }
   if (search.reference_date) {
     const ref = search.reference_date
     parts.push(
@@ -131,15 +138,19 @@ function questionPage(t: Trace, ledgerNote: string): string {
     )
   const results: any[] = (search.response ?? {}).results || []
   parts.push(
-    `<h2>2. What Supermemory returned (${results.length} results)</h2><div class='wrap'><table><tr><th>#</th><th>Kind</th>` +
+    `<h2>2. What ${providerName ? e(providerName) : "Supermemory"} returned (${results.length} results)</h2><div class='wrap'><table><tr><th>#</th><th>Kind</th>` +
       "<th class='num'>Similarity</th><th>Text</th></tr>"
   )
   results.forEach((r, i) => {
-    const kind = typeof r.memory === "string" ? "memory" : "chunk"
+    const kind = typeof r.memory === "string" ? "memory" : providerName ? "result" : "chunk"
     const metadata = r.metadata && Object.keys(r.metadata).length ? r.metadata : {}
+    const sim = providerName ? (r.similarity ?? r.score) : r.similarity
+    const text = providerName
+      ? r.memory || r.chunk || r.content || r.text || pyJsonDumps(r, { ensureAscii: false })
+      : r.memory || r.chunk
     parts.push(
-      `<tr><td class='num'>${i + 1}</td><td>${kind}</td><td class='num'>${e(r.similarity)}</td>` +
-        `<td>${e(r.memory || r.chunk)}<div class='muted'>${e(pyJsonDumps(metadata, { ensureAscii: false }))}</div></td></tr>`
+      `<tr><td class='num'>${i + 1}</td><td>${kind}</td><td class='num'>${e(sim)}</td>` +
+        `<td>${e(text)}<div class='muted'>${e(pyJsonDumps(metadata, { ensureAscii: false }))}</div></td></tr>`
     )
   })
   parts.push(
@@ -219,10 +230,17 @@ export function buildReport(
     (manifest.answers ? ` (search and reader calls: run ${manifest.answers.answers_from})` : "") +
     "."
 
+  const providerName = manifest.supermemory_api
+    ? undefined
+    : String(manifest.memory_provider ?? "provider")
   const rows: { id: string; f: string; t: string; s: number; q: string }[] = []
   for (const pq of plan.questions) {
     const t = run.trace(pq.qid)!
-    writeFileSync(join(out, "q", `${safeName(pq.qid)}.html`), questionPage(t, ledgerNote), "utf8")
+    writeFileSync(
+      join(out, "q", `${safeName(pq.qid)}.html`),
+      questionPage(t, ledgerNote, providerName),
+      "utf8"
+    )
     rows.push({
       id: t.qid,
       f: safeName(t.qid),
@@ -235,9 +253,12 @@ export function buildReport(
   const head = scores.results.headline
   const headline = head ? (scores.results[head] ?? null) : null
   const mc = manifest.model_choices
+  const providerSummary = manifest.supermemory_api
+    ? `Supermemory Cloud (${e(manifest.supermemory_api.base_url)}), ${e(manifest.supermemory_api.surface)}. `
+    : `Provider ${e(providerName)}. `
   const b = [
     `<h1>${e(manifest.benchmark)} &middot; run ${e(manifest.run_id)}</h1>`,
-    `<p class='muted'>Supermemory Cloud (${e(manifest.supermemory_api.base_url)}), ${e(manifest.supermemory_api.surface)}. ` +
+    `<p class='muted'>${providerSummary}` +
       `Created ${e(manifest.created_at)}; scored ${e(scores.scored_at)}.</p>`,
   ]
   if (manifest.is_subset) {

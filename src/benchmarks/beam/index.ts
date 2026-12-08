@@ -15,7 +15,7 @@ export class BeamBenchmark implements Benchmark {
   loaded: ProtocolView | null = null
 
   async load(config?: BenchmarkConfig): Promise<void> {
-    const selection = config?.protocol ?? { settings: {} }
+    const selection = config?.protocol ?? { settings: config?.benchmarkSettings ?? {} }
     this.loaded = new ProtocolView(this.protocol(selection.settings), selection)
   }
 

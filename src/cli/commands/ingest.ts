@@ -5,6 +5,7 @@ import { getAvailableProviders } from "../../providers"
 import { getAvailableBenchmarks } from "../../benchmarks"
 import { logger } from "../../utils/logger"
 import { Orchestrator } from "../../orchestrator"
+import { existsSync, readFileSync } from "fs"
 import { runStopping, settingsRuns } from "./run"
 
 interface IngestArgs {
@@ -15,8 +16,23 @@ interface IngestArgs {
   /** As for `run`: named settings, under which the benchmark's documents are ingested as its protocol fixes them */
   preset?: string
   config?: string
+  benchmarkConfig?: Record<string, unknown>
   runsDir?: string
   runIdGenerated?: boolean
+}
+
+function parseJsonArg(value: string): Record<string, unknown> | null {
+  try {
+    const raw = value.trim().startsWith("{")
+      ? value
+      : existsSync(value)
+        ? readFileSync(value, "utf8")
+        : ""
+    const parsed = JSON.parse(raw)
+    return typeof parsed === "object" && parsed !== null ? parsed : null
+  } catch {
+    return null
+  }
 }
 
 function generateRunId(): string {
@@ -45,11 +61,23 @@ export function parseIngestArgs(args: string[]): IngestArgs | null {
       parsed.config = args[++i]
     } else if (arg === "--runs-dir") {
       parsed.runsDir = args[++i]
+    } else if (arg === "--benchmark-config") {
+      const benchmarkConfig = parseJsonArg(args[++i])
+      if (!benchmarkConfig) {
+        logger.error("--benchmark-config must be a JSON object or a path to a JSON file")
+        return null
+      }
+      parsed.benchmarkConfig = benchmarkConfig
     }
   }
 
-  // Either runId alone (for continuation) or provider+benchmark (for new run)
-  if (!parsed.runId && !parsed.config && (!parsed.provider || !parsed.benchmark)) {
+  // Either runId alone (for continuation), preset/config, or provider+benchmark (for new run)
+  if (
+    !parsed.runId &&
+    !parsed.config &&
+    !(parsed.preset && parsed.benchmark) &&
+    (!parsed.provider || !parsed.benchmark)
+  ) {
     return null
   }
 
@@ -96,11 +124,17 @@ export async function ingestCommand(args: string[]): Promise<void> {
       process.exitCode = 1
       return
     }
+    const provider = parsed.provider ?? "supermemory"
+    if (!getAvailableProviders().includes(provider as ProviderName)) {
+      console.error(`Invalid provider: ${provider}`)
+      process.exitCode = 1
+      return
+    }
     for (const run of runs) {
       logger.info(`Settings: ${run.file}, run id ${run.runId}`)
       await runStopping(() =>
         runner.ingest({
-          provider: (parsed.provider ?? "supermemory") as ProviderName,
+          provider: provider as ProviderName,
           benchmark: run.benchmark,
           runId: run.runId,
           settings: run.settings,
@@ -150,10 +184,13 @@ export async function ingestCommand(args: string[]): Promise<void> {
     }
   }
 
-  await runner.ingest({
-    provider: parsed.provider as ProviderName,
-    benchmark: parsed.benchmark as BenchmarkName,
-    runId: parsed.runId,
-    force: parsed.force,
-  })
+  await runStopping(() =>
+    runner.ingest({
+      provider: parsed.provider as ProviderName,
+      benchmark: parsed.benchmark as BenchmarkName,
+      runId: parsed.runId,
+      force: parsed.force,
+      benchmarkSettings: parsed.benchmarkConfig,
+    })
+  )
 }

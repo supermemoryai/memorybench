@@ -133,7 +133,6 @@ export async function runIngestPhase(
     phaseName: "ingest",
     executeTask: async ({ item: question, index, total }) => {
       const containerTag = tagOf(question.questionId)
-      const sessions = benchmark.getHaystackSessions(question.questionId)
 
       const startTime = Date.now()
       checkpointManager.updatePhase(checkpoint, question.questionId, "ingest", {
@@ -147,7 +146,13 @@ export async function runIngestPhase(
           ? {
               recordFile: await protocol.ingest(protocol.loaded.question(question.questionId).unit),
             }
-          : { ingestResult: await ingestSessions(sessions, containerTag, question.questionId) }
+          : {
+              ingestResult: await ingestSessions(
+                benchmark.getHaystackSessions(question.questionId),
+                containerTag,
+                question.questionId
+              ),
+            }
 
         const durationMs = Date.now() - startTime
         checkpointManager.updatePhase(checkpoint, question.questionId, "ingest", {

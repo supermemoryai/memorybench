@@ -170,7 +170,12 @@ export class Orchestrator {
 
     const benchmark = createBenchmark(benchmarkName)
     if (given) await benchmark.load({ protocol: selectionOf(given) }).catch(abandon)
-    else await benchmark.load()
+    else
+      await benchmark
+        .load(
+          options.benchmarkSettings ? { benchmarkSettings: options.benchmarkSettings } : undefined
+        )
+        .catch(abandon)
     const allQuestions = benchmark.getQuestions()
 
     // The benchmark's protocol form is loaded: because the run has settings, or because it has no other form
