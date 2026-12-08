@@ -1,18 +1,20 @@
 # Benchmarks
 
-One folder per benchmark. A benchmark can be run in up to two ways, and its folder holds what each needs:
+One folder per benchmark. Every benchmark runs through the same pipeline (`run`, any provider). Some can also, or only, run under their authors' own protocol; the folder then holds what that needs:
 
-| Benchmark | Folder | Pipeline (`run`, any provider) | Protocol run (authors' scoring, every request recorded) |
+| Benchmark | Folder | Standard form (shared prompts, judge of your choice) | Authors' protocol (their data release, judge and scoring; every model request recorded) |
 |-----------|--------|-------------------------------|----------------------------------------------------------|
 | LoCoMo | `locomo/` | `index.ts` | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
 | LongMemEval | `longmemeval/` | `index.ts` | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` (LongMemEval-S) |
 | ConvoMem | `convomem/` | `index.ts` | |
-| BEAM | `beam/` | | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
-| ATM-Bench | `atmbench/` | | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
+| BEAM | `beam/` | | `index.ts`, `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
+| ATM-Bench | `atmbench/` | | `index.ts`, `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
 | DolphinBench | `dolphinbench/` | | its own driver around DolphinBench's runner and grader; see `dolphinbench/README.md` |
 
-- **Pipeline**: `bun run src/index.ts run -p <provider> -b <benchmark> -j <judge>`. The benchmark is a TypeScript adapter implementing the `Benchmark` interface below; prompts and judge are shared across providers.
-- **Protocol run**: `bun run src/index.ts run -c src/benchmarks/<name>/configs/<file>.toml -r <run id>`, or `bun run src/index.ts run -p supermemory -b <benchmark>` with no other option for the config behind the published number. The benchmark's optional `protocol()` hook returns its protocol module for the runner in [`src/protocol`](../protocol/README.md), which uses the authors' own judge prompts and scoring, ported from pinned files, and keeps a ledger of every request. These are the runs behind Supermemory's published results.
+- **Standard form**: `bun run src/index.ts run -p <provider> -b <benchmark> -j <judge>`. The benchmark is a TypeScript adapter implementing the `Benchmark` interface below; prompts and judge are shared across providers.
+- **Authors' protocol**: the same `run` command and the same phases. The benchmark's optional `protocol()` hook builds its protocol module (the pinned data, the reader request, the authors' judge and aggregation, ported from pinned files), and `load()` given protocol settings serves that module's units and questions through the standard methods (`protocol-view.ts`). The orchestrator then asks the module for the reader request, the judgement and the scores, and keeps a ledger of every model request. See [`src/protocol`](../protocol/README.md).
+  - BEAM and ATM-Bench have only this form, so they always run this way, with any provider: `bun run src/index.ts run -p mem0 -b beam`. The pinned files come from `bun run src/index.ts protocol fetch`.
+  - LoCoMo and LongMemEval run this way when a run names its settings: `--preset published` (the settings behind Supermemory's published number), `--preset <name>` (a file of the benchmark's `configs/`, without `.toml`) or `--config <file>`. Without one they run in their standard form.
 - **DolphinBench**: `bun run src/index.ts dolphinbench <stage>`.
 
 ## Pipeline adapters
@@ -35,7 +37,8 @@ interface Benchmark {
     searchLimit?: number                             // results per search (default 10)
     buildAnswerPrompt?(question, context): string    // standard answer prompt, overrides provider prompts
     buildJudgePrompt?({ question, hypothesis }): string
-    protocol?(settings): BenchmarkProtocol           // the benchmark under its authors' protocol (protocol runs)
+    protocol?(settings): BenchmarkProtocol           // opt-in: the benchmark under its authors' protocol
+    loaded?: LoadedProtocol | null                   // set by load({ protocol }): the protocol form being served
 }
 ```
 
@@ -60,6 +63,10 @@ interface Benchmark {
 | `locomo` | GitHub snap-research/locomo | Long context memory benchmark |
 | `longmemeval` | HuggingFace xiaowu0162/longmemeval-cleaned | Long-term memory evaluation |
 | `convomem` | HuggingFace Salesforce/ConvoMem | Conversational memory benchmark |
+| `beam` | pinned files (`beam/pins.toml`) | Long conversations probed for ten memory abilities; one tier per run (100K by default, `--benchmark-config '{"tier":"500K"}'`) |
+| `atmbench` | pinned files (`atmbench/pins.toml`) | Questions over one archive of emails, images and videos |
+
+For `beam` and `atmbench`, each of the benchmark's documents goes to the provider as a session (BEAM: the turns of that part of the conversation, with their roles; ATM-Bench: one message holding the item's text), the reader is the model of `-m`, and the judge is the benchmark's official judge (called at OpenAI with `OPENAI_API_KEY`; `-j` is not used). The report's `official` block holds the authors' aggregation.
 
 ## Question Types
 

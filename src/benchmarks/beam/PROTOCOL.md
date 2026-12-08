@@ -1,11 +1,15 @@
 # BEAM protocol sheet
 
-Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`, scoring in `compute-metrics.ts`), reached through the `protocol()` hook of `index.ts`. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Configs: `configs/`.
+Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`, scoring in `compute-metrics.ts`), built by the `protocol()` hook of `index.ts` and run by the orchestrator like any other benchmark. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Settings files (presets): `configs/`.
 Benchmark: Tavakoli et al., "Beyond a Million Tokens: Benchmarking and Enhancing Long-Term Memory in
 LLMs", ICLR 2026, arXiv 2510.27246.
 
 The reported runs were made with a Python adapter (in this repository's history) that executed the
 authors' code directly from the pinned files. `protocol.ts` is its port to TypeScript.
+
+What the authors fix is the same for every provider. The free choices described below (how documents
+are sent, the search call, the context format) are the published Supermemory settings, used when a
+run's settings have a `[supermemory]` table; any other provider ingests and searches in its own way.
 
 BEAM is 100 synthetic user-assistant conversations in four size tiers, each with 20 probing questions
 (2 for each of ten abilities). A run covers one tier (`[benchmark].tier`), as the paper reports one
@@ -91,7 +95,7 @@ refuses to load the tier until the other nine chat files are pinned
 - **Aggregation.** As `report_results.py`: mean over a conversation's questions of an ability, then mean
   over the tier's conversations. The headline `average` is the unweighted mean of the ten ability
   scores, as in the paper's Table 1 (the script itself stops at the ten columns). No pass rate.
-- **Recheck.** `scores.json` → `official_format_export` writes `official/<tier>/<n>/results-memorybench.json`
+- **Recheck.** The official scores (`report.json`, under `official`) → `official_format_export` writes `official/<tier>/<n>/results-memorybench.json`
   (the authors' answer-file format) and `evaluation-results-memorybench.json` (their evaluation-file
   format) and gives the command that runs their `report_results.py` on them.
 
@@ -109,7 +113,7 @@ the text recorded from the pinned files.
 |---|---|---|
 | Document unit | One document per session. A session is one top-level element of the chat file (the paper's "sub-plan"): 3 to 5 per conversation at 100K, 10 at 500K, 7 to 10 at 1M, about 90 at 10M. | It is the dataset's own unit and the only one that has a date. |
 | Oversized sessions | A session whose document would pass 900,000 bytes is split between turns (a turn is a main user message and the exchange that follows it, as grouped in the file); a turn that alone is too large is split between messages; a message is never cut. Parts are labelled "Part i of n". | Supermemory documents a 1 MB text limit per document. The margin allows for JSON escaping. Two sessions at 1M are affected. |
-| `max_doc_bytes` | Default 900,000; can be lowered in the run config (same splitting rule). | See the size note in section 5. |
+| `max_doc_bytes` | Default 900,000; can be lowered in the run's settings (same splitting rule). | See the size note in section 5. |
 | Session date | The `time_anchor` of the session's first message (for example `March-15-2024`), sent as `2024-03-15T00:00:00Z` and shown as "March 15, 2024". | Every session has exactly one anchor, on its first message. The data has no time of day. |
 | Ingestion order | Conversation order. | It is the order the chat happened in. At 100K, 500K and 1M it is also date order. In 10M conversation 1 the ten plans' date ranges overlap, so there it is not. |
 | Document text | `Session date:` line, then each message as `user: ...` / `assistant: ...`, content unaltered. | The authors' own baselines pass message content unaltered. |
@@ -119,7 +123,7 @@ the text recorded from the pinned files.
 | Search query | The question text. | |
 | Reader prompt | One prompt for all questions (`READER_SYSTEM`, `READER_TEMPLATE`). It does not see or branch on the ability. | The ability label is gold-adjacent. |
 | Answer handed to the judge | The reader is asked to output its reply to the user and nothing else. The judge receives that whole output. | The official evaluator treats every line of the response as a predicted event and applies format rubrics to the response, so reasoning must not be part of it. |
-| Reader model | From the run config, with a written rationale. | |
+| Reader model | From the run's settings, with a written rationale. | |
 
 **What the reader prompt asks for, and where that comes from.** The paper's Appendix D states the
 expected behaviour for each ability. The prompt turns these into general rules: follow standing
@@ -141,8 +145,8 @@ reports the score without it.
 2. **Judge output that cannot be used.** The official parser tries `json.loads`, then a regex, then
    `json_repair`. If the result still has no usable `score` (empty reply, a list, `"score": [1.0]`),
    the official function raises and its driver stops evaluating that conversation; no score is
-   defined. We do not invent one: the judge stage stops with the judge's text in the error, and
-   re-running the stage asks again (every call is in the ledger).
+   defined. We do not invent one: the evaluate phase stops with the judge's text in the error, and
+   continuing the run asks again (every call is in the ledger).
 3. **Scores are not checked.** A judge reply of 0.75 or 2 is averaged as it is, as in the official code.
 4. **`json_repair`** is the authors' fallback parser (0.44.1 in their requirements). The harness
    carries a TypeScript port of that version (`src/protocol/json-repair.ts`), so the fallback is

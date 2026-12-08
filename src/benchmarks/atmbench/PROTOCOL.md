@@ -1,12 +1,16 @@
 # ATM-Bench protocol sheet
 
-Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`; scoring in `evaluate-qa.ts` and `normalizer.ts`; item rendering in `memory-text.ts`), reached through the `protocol()` hook of `index.ts`. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Configs: `configs/`.
+Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`; scoring in `evaluate-qa.ts` and `normalizer.ts`; item rendering in `memory-text.ts`), built by the `protocol()` hook of `index.ts` and run by the orchestrator like any other benchmark. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Settings files (presets): `configs/`.
 Benchmark: Mei, Chen, Yang, Hou, Li, Byrne, "According to Me: Long-Term Personalized Referential
 Memory QA", arXiv 2603.01990. One person's photos, videos and emails over about four years, and
 questions about them.
 
 The reported runs were made with a Python adapter (in this repository's history) that executed the
 authors' code directly from the pinned files. `protocol.ts` is its port to TypeScript.
+
+What the authors fix is the same for every provider. The free choices described below (how documents
+are sent, the search call, the context format) are the published Supermemory settings, used when a
+run's settings have a `[supermemory]` table; any other provider ingests and searches in its own way.
 
 ## 1. Sources
 
@@ -64,7 +68,7 @@ with the authors first. The raw media (about 3.1 GB) is not downloaded.
 - **Aggregation.** The authors' `summarize_atm` (`:963`), ported in `evaluate-qa.ts`: mean score over
   all questions (the headline, `qs`) and per type.
 - **Re-check.** `official/predictions.jsonl` is the authors' input format. The command in
-  `scores.json` runs their `evaluate_qa.py` on it. `benchmark-parity.test.ts` scores a sample answer
+  the official scores (`report.json`, under `official`) runs their `evaluate_qa.py` on it. `benchmark-parity.test.ts` scores a sample answer
   to each of the 1,044 questions and requires every per-question result and the summary to equal
   what the Python adapter recorded with the authors' `run_atm` and `summarize_atm` executed from the
   pinned file. `atm-scorers.test.ts` compares the ported scorers with what the authors' functions
@@ -121,7 +125,7 @@ while the released scripts answer from text only; we answer from text only.
 | Reader's context | each retrieved entry is headed by its item's id and time, from the document metadata (`context_options`) | list questions are answered with item ids, so the reader must see them |
 | Reader prompt | `[benchmark].reader_prompt = "ours"` (default), `"neutral"` or `"authors"` | see below |
 | Scored string | `ours` and `neutral`: the text after the last line starting with `Answer:`, or the whole reply when no line matches. `authors`: the whole reply | the scorers compare the answer string; a stray number breaks exact match |
-| Search | `[search]` in the run config | the paper's systems give the answerer 10 items |
+| Search | `[search]` in the run's settings | the paper's systems give the answerer 10 items |
 
 **The reader never sees `qtype`.** It is in the question record, but the authors withhold it: their
 answer prompt takes only the question and the evidence (`MMRag/config.py:79-90`), and their agent
@@ -154,7 +158,7 @@ None in a standard run. `judge_model_override` and `max_items` are listed in the
 **One deliberate harness rule (in every manifest under `provenance.harness_rules`).** The authors'
 judge loop treats an HTTP error like an empty reply: three switch the judge model, ten score the
 answer wrong. Here an HTTP failure, after the transport's own retries, stops that question until
-the judge stage is resumed. This is a traceability choice: an infrastructure outage must not decide
+the run is continued. This is a traceability choice: an infrastructure outage must not decide
 which model judged a question, and must not become a verdict. Empty replies and refusals follow the
 authors' logic exactly, and every fallback is recorded and counted.
 
@@ -164,7 +168,7 @@ run stops at that question. The authors' 10-second pause between judge calls is 
 
 ## 6. Retrieval diagnostics
 
-`results.retrieval` in `scores.json`, recomputed by `protocol verify`. The authors' `compute_metrics`
+`results.retrieval` in the official scores (`report.json`, under `official`), recomputed by `protocol verify`. The authors' `compute_metrics`
 and `compute_joint_accuracy`, ported in `evaluate-qa.ts`, are applied to the distinct item ids of the
 returned results in rank order (`itemId` from the result metadata), for k up to the search limit.
 

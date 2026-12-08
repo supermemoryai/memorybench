@@ -1,10 +1,14 @@
 # LoCoMo protocol sheet
 
-Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`; scoring also in `porter.ts` and `word-chars.ts`), reached through the `protocol()` hook of `index.ts`. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Configs: `configs/`.
+Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`; scoring also in `porter.ts` and `word-chars.ts`), built by the `protocol()` hook of `index.ts` and run by the orchestrator like any other benchmark. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Settings files (presets): `configs/`.
 Benchmark: Maharana et al., "Evaluating Very Long-Term Conversational Memory of LLM Agents", ACL 2024, arXiv 2402.17753.
 
 The reported runs were made with a Python adapter (in this repository's history) that executed the
 authors' code directly from the pinned files. `protocol.ts` is its port to TypeScript.
+
+What the authors fix is the same for every provider. The free choices described below (how documents
+are sent, the search call, the context format) are the published Supermemory settings, used when a
+run's settings have a `[supermemory]` table; any other provider ingests and searches in its own way.
 
 ## 1. Sources
 
@@ -112,7 +116,7 @@ the two want differently shaped answers (a short phrase for token F1; a reasoned
   The only question-derived text the memory system receives is the bare question, as a search query.
 - **`supportingContext`.** One template for all conversations, filled only with the two speaker
   names (at most 1,081 characters). It describes the document format and nothing about any question.
-- **Reader model and context formatting.** Set in the run config; recorded in the manifest.
+- **Reader model and context formatting.** Set in the run's settings; recorded in the manifest.
 - **Reader prompt, `llm_judge_mem0` only.** Ours (`JUDGE_READER_TEMPLATE`): it names the two
   speakers, asks for relative dates to be resolved against session dates, and asks the reader to say
   when something was not mentioned. It is not Mem0's or Zep's answer prompt. The judge is given only
@@ -146,9 +150,9 @@ protocol and not the official metric.
 
 ## 7. Re-checking a run
 
-- `protocol verify <run_dir>` recomputes the score from the traces and checks them against the ledger.
+- `protocol verify <run>` recomputes the score from the traces and checks them against the ledger.
 - `official_f1` runs write `official/locomo10_qa.json` in the format the authors' `evaluate_qa.py`
-  writes. `scores.json` contains the command that runs the authors' `analyze_aggr_acc` on it. It is
+  writes. The official scores (`report.json`, under `official`) contain the command that runs the authors' `analyze_aggr_acc` on it. It is
   called with `rag=False`: the official retrieval recall is defined over dia_ids, which a memory
   system does not return. For the 444 category 5 items the file carries `answer` copied from
   `adversarial_answer`, for the reason in section 4.

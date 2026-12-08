@@ -1,12 +1,25 @@
-# Protocol runner
+# Benchmark protocols
 
-Runs a benchmark under its authors' own protocol against the hosted Supermemory
-API and records everything needed for someone else to check the result. It
-produced the LongMemEval-S, LoCoMo, BEAM and ATM-Bench results on
-[supermemory.ai/research](https://supermemory.ai/research).
+Running a benchmark under its authors' own protocol, with everything recorded
+that someone else needs to check the result. It is how the LongMemEval-S,
+LoCoMo, BEAM and ATM-Bench results on
+[supermemory.ai/research](https://supermemory.ai/research) were produced.
 
-This folder is the runner. Each benchmark's adapter, configs and protocol sheet
-live with the other benchmarks, in `src/benchmarks/<name>/`:
+There is one pipeline, memorybench's orchestrator (`src/orchestrator`:
+ingest → indexing → search → answer → evaluate → report), and a run under a
+protocol goes through it like any other run. This folder is the library the
+orchestrator uses for such a run: the ledger and the transport that records
+every request (`ledger.ts`, `transport.ts`), the model clients (`llm.ts`), the
+formatter that turns search results into the reader's context (`context.ts`),
+the pinned upstream files (`official.ts`), Python's semantics where a score
+depends on them (`pycompat.ts` and the files beside it), the reader of a run's
+record files (`files.ts`), and the checks on a finished run (`verify.ts`,
+`audit.ts`, `compare.ts`, `report.ts`). What such a run carries from phase to
+phase is in `src/orchestrator/protocol.ts`; settings files and presets are in
+`src/orchestrator/settings.ts`.
+
+Each benchmark's adapter, settings files and protocol sheet live with the other
+benchmarks, in `src/benchmarks/<name>/`:
 
 | Benchmark | Folder | Paper | What is scored |
 |---|---|---|---|
@@ -17,11 +30,11 @@ live with the other benchmarks, in `src/benchmarks/<name>/`:
 
 In each of those folders:
 
-- `index.ts`: the memorybench benchmark. Its `protocol()` hook returns the protocol module below.
+- `index.ts`: the memorybench benchmark. Its `protocol()` hook builds the protocol module below, and `load()` given protocol settings serves that module's units and questions through the standard `Benchmark` methods.
 - `protocol.ts`, `protocol-prompts.ts` and the scoring files beside them: load the dataset from the pinned files, build the reader prompt, and carry the authors' judge prompts and scoring functions as TypeScript ports.
 - `PROTOCOL.md`: what the authors fix, what they leave free, and what the adapter does.
 - `pins.toml`: every upstream file the adapter uses, with its commit and sha256.
-- `configs/`: the configs of the reported runs, and a template.
+- `configs/`: the settings files of the reported runs, and a template. Each is a preset, named by its file name.
 
 ## Reported runs
 
@@ -63,7 +76,7 @@ About these runs:
   lists it as a deviation.
 - Settings were chosen on a named dev subset of each benchmark, listed in each
   config, and every score is also reported with those units left out
-  (`results_excluding_dev_units` in `scores.json`).
+  (`results_excluding_dev_units` in the official scores).
 - Each benchmark has one fixed answering prompt, written for that benchmark's
   task; the protocol sheets describe them. No prompt branches on a question's
   type.
@@ -87,21 +100,27 @@ runs of 2026-11-19 (hashes `b623dd47…`, `36d05b26…`, `572fc583…`) were not
 The history has the source as it stood after them, hash `aa5eec90…`, which the
 BEAM re-judge runs recorded (the commit that first adds the runner).
 
-The TypeScript here replaced that runner without changing what is ingested,
-searched, asked, judged or scored. Two things hold it to that:
+A TypeScript runner first replaced the Python one as a pipeline of its own; it
+has since been folded into the orchestrator, so the phases, the checkpoint and
+the report are the ones every memorybench run has. Neither step changed what is
+ingested, searched, asked, judged or scored. Two things hold the code to that:
 
 - **Fixtures recorded from the Python runner** (`src/protocol/tests/fixtures`):
   over the full pinned datasets, every document, search query, reader request,
   judge request, score and aggregate; whole offline runs of every reported
-  config, ledger record by ledger record; and the authors' own functions on
-  inputs built to reach their edge cases. `bun test src/protocol` compares the
-  TypeScript with all of it.
-- **The recorded runs.** With the run directories at hand, the tests run all
-  twelve reported runs and their seventeen re-judges again through the
-  TypeScript pipeline, answering each request from the run's ledger. The
-  requests sent, the traces, the official exports and `scores.json` must equal
-  the recorded ones, and the six store runs must post the recorded documents in
-  the recorded order. `protocol verify` passes on all twenty-nine.
+  settings file; and the authors' own functions on inputs built to reach their
+  edge cases. `bun test src/protocol` compares the TypeScript with all of it.
+- **The recorded runs.** With the run directories at hand, the tests run the
+  reported runs again through the orchestrator, answering each request from the
+  run's ledger. The requests sent, the traces, the official exports and the
+  scores must equal the recorded ones, and a store run must post the recorded
+  documents in the recorded order. The counts are under "Tests and checks".
+
+One thing differs in order, not in content. The Python runner searched and
+answered one question at a time; the orchestrator searches every question, then
+answers every question. The same requests are sent, each namespace receives its
+documents in the same order, and the records of a run are the same; their
+positions in the ledger are not.
 
 ## What a run guarantees
 
@@ -133,17 +152,24 @@ These are enforced by the code and re-checked by `protocol verify`.
    search call fails after infrastructure retries is scored 0 and stays in the count.
 4. **Nothing is asked until memory is ready.** Every document must report
    `status: done` and `dreamingStatus: done`; that state is recorded in
-   `freeze.json`. No search or reader call exists in the ledger before the freeze,
-   and no ingestion after it.
+   `freeze.json` when the indexing phase ends. No search or reader call exists in
+   the ledger before the freeze, and no ingestion after it.
 5. **One search and one answer per question.** Retries happen only for transport
    errors and 408/425/429/5xx responses, never because of what a response says.
    Every attempt is logged. If a process dies and is resumed, the trace records a
    restart and the report counts it.
-6. **Settings are frozen.** The configuration is hashed into `manifest.json` at
-   plan time. Resuming with a changed configuration is refused.
+6. **Settings are frozen.** The settings are hashed into `manifest.json` when the
+   run is created. Resuming with changed settings is refused.
 7. **Model choices carry a reason.** A run will not start without a written
    rationale for its answering model, and replacing an official judge model
    requires its own rationale and is listed as a deviation in the results.
+
+Guarantee 2 and the per-document states of guarantee 4 are about the provider's
+document API, which a run uses when its settings have a table for the provider
+(`[supermemory]`). A run with another provider goes through that provider's own
+`ingest` and `search`: those requests are the provider's and are not in the
+ledger; the reader and judge calls are. Its store is still frozen before the
+first question, once the provider reports every container indexed.
 
 `protocol verify` reads recorded files only: the run directory and, for a run
 that reuses another run's store or answers, that run's directory beside it. It
@@ -156,48 +182,80 @@ From the repository root, after `bun install`:
 
 ```bash
 bun run src/index.ts protocol fetch      # pinned datasets and official scripts, sha256-checked (about 700 MB)
-bun run src/index.ts run -p supermemory -b <longmemeval|locomo|beam|atmbench>      # the run behind the published number
-bun run src/index.ts run -c src/benchmarks/<name>/configs/<file>.toml -r <run id>            # any config, all stages
-bun run src/index.ts run -c src/benchmarks/<name>/configs/<file>.toml -r <run id> --stage plan,ingest,await,freeze
-bun run src/index.ts protocol verify data/protocol/runs/<run id>
-bun run src/index.ts protocol report data/protocol/runs/<run id>      # browsable HTML: an index and one page per question
-bun run src/index.ts protocol audit data/protocol/runs/<run id>       # leakage checks, below
-bun run src/index.ts protocol compare data/protocol/runs/<a> data/protocol/runs/<b>      # two runs, question by question
+bun run src/index.ts run -p supermemory -b <longmemeval|locomo|beam|atmbench> --preset published   # the settings behind the published number
+bun run src/index.ts run -p supermemory -b <benchmark> --preset <name> -r <run id>                 # any file of the benchmark's configs/, by name
+bun run src/index.ts run -c src/benchmarks/<name>/configs/<file>.toml -r <run id>                  # a settings file by path
+bun run src/index.ts ingest -p supermemory -b <benchmark> --preset <name> -r <run id>              # the store only: ingest, wait, freeze
+bun run src/index.ts run -p mem0 -b beam -m sonnet-4.5 -r mem0-beam                                # another provider, BEAM's own prompt, judge and scoring
+bun run src/index.ts protocol verify <run id>
+bun run src/index.ts protocol report <run id>      # browsable HTML: an index and one page per question
+bun run src/index.ts protocol audit <run id>       # leakage checks, below
+bun run src/index.ts protocol compare <run id a> <run id b>      # two runs, question by question
 ```
 
-`run -p supermemory -b <benchmark>` with no other option runs the config behind
-the benchmark's headline number in one run: the store, the primary reader and
-the official judge (`lme.toml`, `locomo.toml`, `atm.toml`; for BEAM
-`beam100k.toml`, `beam500k.toml` and `beam1m.toml` in turn). The run id is the
-config's name unless `-r` gives one, so repeating the command resumes the run.
-With a judge, a model or a sampling option (`-j`, `-m`, `-l`, `-s`, …) the same
-command is memorybench's standard pipeline instead (last section).
+A run follows a benchmark's protocol in one of two ways.
 
-Keys are read from the environment, under the names each config gives
+**Named settings.** `--preset` and `-c/--config` start a run from a settings
+file: the reader and its parameters, the judge endpoint, and, in a table named
+after the provider (`[supermemory]`), exactly what the provider's document API is
+sent. `--preset published` is the file behind the benchmark's headline number in
+one run: the store, the primary reader and the official judge (`lme.toml`,
+`locomo.toml`, `atm.toml`; for BEAM `beam100k.toml`, `beam500k.toml` and
+`beam1m.toml` in turn). `--preset <name>` is any file of
+`src/benchmarks/<benchmark>/configs/`, by its name without `.toml`. The run id
+is the file's name unless `-r` gives one, so repeating the command continues
+the run; BEAM's three tiers get `<run id>-<file name>` each.
+
+The published settings are never chosen for you. `run -p supermemory -b locomo`
+with no preset is memorybench's standard run of LoCoMo, with shared prompts, the
+judge of `-j` and the provider's default requests.
+
+**A benchmark that has no other form.** BEAM and ATM-Bench exist only under
+their authors' protocols, so `run -p <provider> -b beam` always uses BEAM's
+reader prompt, judge and aggregation, with any provider. Without a settings
+file the provider ingests and searches in its own way: each of the benchmark's
+documents goes to `provider.ingest` as a session, and each question to
+`provider.search`. A BEAM session is the turns of that part of the conversation,
+with their roles; an ATM-Bench item is not a conversation and goes as one
+message holding its text. The reader is the model
+of `-m`; the judge is the benchmark's official judge, called at OpenAI with
+`OPENAI_API_KEY` (`-j` is not used). BEAM runs one tier per run, 100K unless
+`--benchmark-config '{"tier":"500K"}'` says otherwise.
+
+Keys are read from the environment, under the names each settings file gives
 (`api_key_env`): `SUPERMEMORY_API_KEY`, `ANTHROPIC_API_KEY` for the Claude reader,
-and `OPENROUTER_API_KEY` for the OpenAI models, which the configs here reach
+and `OPENROUTER_API_KEY` for the OpenAI models, which the files here reach
 through OpenRouter. Put them in `.env.local` with the rest of memorybench's keys.
 To call OpenAI directly, point `[providers.openai]` at `https://api.openai.com/v1`
 with `OPENAI_API_KEY` and remove `model_prefix`.
 
-Stages: `plan → ingest → await → freeze → answer → judge → score`. Each is
-resumable. Two settings let further runs build on a finished one without touching
-the memory store again:
+The phases are the orchestrator's: `ingest → indexing → search → answer →
+evaluate → report`. The plan and the manifest are written when the run is
+created, the store is frozen when indexing ends, and the official scores are
+computed in the report phase, once every planned question is judged. A run is
+continued from its checkpoint with `run -r <run id>` (or `-f <phase>` to start
+at a phase); it keeps the settings it recorded. A reader or judge call that
+fails after the transport's retries stops the phase at that question; continuing
+the run asks the remaining questions. Two settings let further runs build on a
+finished one without touching the memory store again:
 
 - `[run] ingest_from = "<run id>"` asks questions against the store that run
   ingested and froze (for comparing answering models on identical memories).
 - `[run] answers_from = "<run id>"` re-judges that run's recorded answers with a
   different judge. Nothing is searched or answered again.
 
+The named run's directory must be beside the new one. A run recorded by the
+Python runner can be named as it is.
+
 To repeat a reported number the way it was made, with the store and the
 questions as separate runs, make the store run first, then the question run that
-names it, using the run ids in the table above (a question run's config names
+names it, using the run ids in the table above (a question run's settings name
 its store by run id):
 
 ```bash
-bun run src/index.ts run -c src/benchmarks/locomo/configs/locomo.toml -r ordered1-locomo --stage plan,ingest,await,freeze
-bun run src/index.ts run -c src/benchmarks/locomo/configs/locomo-sonnet.toml -r final1-locomo-sonnet
-bun run src/index.ts protocol verify data/protocol/runs/final1-locomo-sonnet
+bun run src/index.ts ingest -p supermemory -b locomo --preset locomo -r ordered1-locomo
+bun run src/index.ts run -p supermemory -b locomo --preset locomo-sonnet -r final1-locomo-sonnet
+bun run src/index.ts protocol verify final1-locomo-sonnet
 ```
 
 A fresh run ingests into new namespaces of your own organization and will not
@@ -212,72 +270,132 @@ questions for a cheap trial, and marks the run as partial in every output.
 
 ### What a run directory contains
 
+Every memorybench run has the first three files. A run under a protocol adds
+the rest. Run directories go to `data/runs/` unless `--runs-dir` names another
+place.
+
 ```
-data/protocol/runs/<run id>/
-  manifest.json     configuration, config hash, dataset and script pins, code hash,
+data/runs/<run id>/
+  checkpoint.json   the state of every question in every phase; the only thing a
+                    continued run reads to decide what is left to do
+  results/<question>.json   the question's record. Under a protocol its `trace` key
+                    holds the search request and response, the exact context shown to
+                    the reader, the reader request and response, each judge request and
+                    response, and the score
+  report.json       the results. Under a protocol its `official` key holds the scores
+                    in the benchmark's official aggregation, over every planned question
+  manifest.json     settings, their hash, dataset and script pins, code hash,
                     model choices with rationale, deviations from the official protocol
-  plan.json         every namespace, every document (id, date, sha256), every question
-  ledger.jsonl      every HTTP attempt to Supermemory and to model providers: full request
-                    and response bodies, status, latency, attempt number. Hash-chained:
-                    each line carries the hash of the previous one. Credentials redacted.
-  ingest/<unit>.json    what was sent for each namespace and the final processing state
+  plan.json         every container, every document (id, date, sha256), every question
+  ledger.jsonl      every HTTP attempt to the provider's document API and to model
+                    providers: full request and response bodies, status, latency,
+                    attempt number. Hash-chained: each line carries the hash of the
+                    previous one. Credentials redacted.
+  ingest/<container>.json   what was sent to each container and its final processing state
   freeze.json       the moment the store was declared ready, with the ledger position
-  questions/<id>.json   one self-contained trace per question: the search request and
-                    response, the exact context shown to the reader, the reader request
-                    and response, each judge request and response, and the score
-  scores.json       results in the benchmark's official aggregation
   official/         where available, the run exported in the authors' own file formats,
                     with the command that re-runs their script on it
 ```
+
+The record files of a protocol (everything but `checkpoint.json`) are written as
+Python's json module writes them: a number keeps its spelling (`1.0` is not `1`)
+and NaN is written as `NaN`. Read them with `readJson` (`files.ts`), not
+`JSON.parse`.
+
+Runs recorded by the Python runner keep each trace in `questions/<id>.json` and
+the scores in `scores.json`, and have no checkpoint. `protocol verify`, `report`,
+`audit` and `compare` read them as they are, and so do `ingest_from` and
+`answers_from`.
 
 Two limits on `official/`. The recorded commands name files where they were on
 the machine that made the run. And LongMemEval's `print_qa_metrics.py` asserts
 that every label came from a judge reported as exactly `gpt-4o-2024-08-06`; it
 stops on the reported runs, whose judge was reached through a router that reports
-the model as `openai/gpt-4o-2024-08-06`. The runner's aggregation is the one
+the model as `openai/gpt-4o-2024-08-06`. The aggregation used here is the one
 that script defines; the fixtures hold it to the Python runner's, which was
 compared with the script's output on synthetic verdicts.
 
 ### Tests and checks
 
 ```bash
-bun test src/protocol      # offline; no network, no spend
+bun test                   # offline; no network, no spend
 RUNS=<a directory of run directories> bun test src/protocol/tests/replay.test.ts src/protocol/tests/pipeline-replay.test.ts
 ```
 
 Run `protocol fetch` before the tests: they read the pinned datasets. The second
 line replays recorded runs and is skipped without `RUNS`.
 
+- **Offline parity** (`pipeline-parity.test.ts`, 8 tests): the settings chain of
+  every benchmark (store, readers, re-judges, templates) run through the
+  orchestrator against in-process fakes, with injected HTTP errors, a document
+  that fails once and one that sticks. Every ledger record, every record file,
+  the HTML report and the result of `verifyRun` must equal what the Python
+  runner produced. The fixtures were recorded from the Python runner at commit
+  `1d6beaf` with positions in the ledger left out and the ledger records sorted,
+  because of the order difference described above.
+- **Another provider** (`provider-run.test.ts`): BEAM and ATM-Bench with an
+  in-memory provider that has no document store: the provider's `ingest` and
+  `search`, the benchmark's reader request and judge, the official scores in
+  `report.json`, and `verifyRun`.
+- **Recorded runs** (`pipeline-replay.test.ts`, with `RUNS`): the twelve reported
+  question runs and their seventeen re-judging runs replay exactly through the
+  orchestrator: 104,985 recorded requests re-sent, none extra, and every recorded
+  file equal (manifest, plan, traces, official exports, scores). The six store
+  runs (`ordered1-{lme,locomo,beam100k,beam500k,beam1m}`, `ordered2-atm`) post
+  the recorded 49,654 documents to 601 namespaces in the recorded order, with
+  the same plan and settings hash.
+- **Recorded traces** (`replay.test.ts`, with `RUNS`): each recorded question
+  through the benchmark's reader request, judge and aggregation, without the
+  pipeline.
+- **Continuing a run** (`resume.test.ts`): a run stopped during ingestion and
+  again at a reader outage is continued; nothing is posted or searched twice,
+  the restart is in the trace and the scores, and changed settings are refused.
+
 | Command | What it does |
 |---|---|
-| `protocol audit <run dir> [...]` | Mechanical checks on a finished run: ingestion carries no dataset label, each query is the question text, the reader prompt is the same for every question and holds no reference answer or type label, and for LongMemEval-S and LoCoMo the judge prompt equals the authors'. It fails LongMemEval-S runs on one point by design: 30 namespaces are named after question ids ending `_abs`, the dataset's marker for abstention questions; nothing reads the name |
-| `protocol compare <run dir a> <run dir b>` | Two finished runs, question by question |
+| `protocol audit <run> [...]` | Mechanical checks on a finished run: ingestion carries no dataset label, each query is the question text, the reader prompt is the same for every question and holds no reference answer or type label, and for LongMemEval-S and LoCoMo the judge prompt equals the authors'. It fails LongMemEval-S runs on one point by design: 30 namespaces are named after question ids ending `_abs`, the dataset's marker for abstention questions; nothing reads the name |
+| `protocol compare <run a> <run b>` | Two finished runs, question by question |
+
+`<run>` is a run id under `data/runs` or a run directory.
 
 The fixtures in `src/protocol/tests/fixtures` were recorded by scripts that ran
 the Python runner and the authors' code (`scripts/protocol/*_fixtures.py` at
 commit `1d6beaf`); the unattended driver that made the reported
 runs (`scripts/protocol/reported_runs.py`) is at the same commit.
 
-## How this differs from memorybench's pipeline
+## How a run under a protocol differs from a standard run
 
-`bun run src/index.ts run` with a judge or a model (the pipeline in
-`src/orchestrator`) compares any provider on any benchmark with shared prompts
-and a judge of your choice. A protocol run (`run -c <config>`, or
-`run -p supermemory -b <benchmark>` on its own) does one thing the pipeline does
-not: it reproduces a benchmark's own scoring exactly and keeps the evidence. It
-has its own stages (`pipeline.ts` in this folder) and reaches memorybench
-through two optional hooks, `Benchmark.protocol()` and
-`Provider.openDocumentStore()`; a provider or benchmark without them is
-unaffected. Only the Supermemory provider implements the second, and BEAM and
-ATM-Bench exist only as protocol runs.
+Both go through the orchestrator's phases and keep the same checkpoint, results
+and report. A standard run (`run -p <provider> -b <benchmark> -j <judge>`)
+compares any provider on any benchmark with shared prompts and a judge of your
+choice. A run under a protocol reproduces a benchmark's own scoring exactly and
+keeps the evidence. What it needs is added to the interfaces as opt-in
+capabilities, and a provider or benchmark without them is unaffected:
 
-- It has no way to tune on the test questions during a run: settings are hashed
-  when a run is planned, and a config names its dev units so the score is also
-  reported without them.
-- It does not use rerun-until-correct, answer ensembles, or a model that sees the
-  gold answer anywhere before the judge.
-- It does not use Supermemory features outside the public documentation, apart
-  from the declared reference-date header.
+- `Benchmark.protocol(settings)` builds the benchmark's protocol hooks (the
+  units and questions, the reader request, the judge, the aggregation), and
+  `Benchmark.load({ protocol })` loads that form and sets `benchmark.loaded`.
+  While it is set, the phases ask the hooks for the reader request, the
+  judgement and the scores instead of using the default prompts and the run's
+  judge. LoCoMo and LongMemEval have both forms; BEAM and ATM-Bench have only
+  this one.
+- `Provider.openDocumentStore(transport, settings)` is the provider's document
+  API: a benchmark's documents posted as its protocol renders them, in order,
+  and searched with exactly the run's settings, every request recorded. Only the
+  Supermemory provider implements it, and a run uses it only when its settings
+  have a table for the provider.
+
+Compared with a standard run, a run under a protocol:
+
+- has no way to tune on the test questions during a run: settings are hashed
+  when a run is created, and a settings file names its dev units so the score is
+  also reported without them;
+- does not use rerun-until-correct, answer ensembles, or a model that sees the
+  gold answer anywhere before the judge;
+- computes no retrieval metrics and no MemScore; neither is part of a
+  benchmark's protocol;
+- with the published settings, does not use Supermemory features outside the
+  public documentation, apart from the declared reference-date header.
 
 ## Licenses
 

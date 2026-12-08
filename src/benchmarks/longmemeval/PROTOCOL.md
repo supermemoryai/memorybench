@@ -1,10 +1,14 @@
 # LongMemEval-S: protocol sheet
 
-Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`), reached through the `protocol()` hook of `index.ts`. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Configs: `configs/`.
+Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`), built by the `protocol()` hook of `index.ts` and run by the orchestrator like any other benchmark. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Settings files (presets): `configs/`.
 
 The reported runs were made with a Python adapter (in this repository's
 history) that executed the authors' code directly from the pinned files.
 `protocol.ts` is its port to TypeScript.
+
+What the authors fix is the same for every provider. The free choices described below (how documents
+are sent, the search call, the context format) are the published Supermemory settings, used when a
+run's settings have a `[supermemory]` table; any other provider ingests and searches in its own way.
 
 ## Sources and pins
 
@@ -38,7 +42,7 @@ the id, are unanswerable from the history and test abstention.
 | Judge parameters | `temperature=0`, `max_tokens=10`, `n=1` | Same |
 | Correct / incorrect | `'yes' in response.lower()` | Same |
 | Abstention | Detected by `_abs` in the question id; uses the abstention prompt | Same |
-| Aggregation | Per-type accuracy; task-averaged accuracy (mean of the six type accuracies); overall accuracy (all 500); abstention accuracy (the 30) | Same. `benchmark-parity.test.ts` judges a sample answer to each of the 500 questions against a stand-in judge and requires the aggregate to equal the one the Python adapter computed. The re-check command in `scores.json` runs the authors' `print_qa_metrics.py` on the exported verdicts; that script stops unless every verdict names `gpt-4o-2024-08-06` exactly as its model. |
+| Aggregation | Per-type accuracy; task-averaged accuracy (mean of the six type accuracies); overall accuracy (all 500); abstention accuracy (the 30) | Same. `benchmark-parity.test.ts` judges a sample answer to each of the 500 questions against a stand-in judge and requires the aggregate to equal the one the Python adapter computed. The re-check command in the official scores (`report.json`, under `official`) runs the authors' `print_qa_metrics.py` on the exported verdicts; that script stops unless every verdict names `gpt-4o-2024-08-06` exactly as its model. |
 
 The judge is given the model's entire response, including any step-by-step
 reasoning. That is how the authors' script works (their prompt says a response
@@ -59,9 +63,9 @@ prompt are the submitter's.
 | Document ids | `session-001`, `session-002`, … by date order | The dataset's own session ids cannot be used: evidence sessions are named `answer_…`, which would reveal the gold evidence, and 13 histories contain duplicate ids. |
 | Fields sent | Only `role` and `content` of each turn. `has_answer`, `answer_session_ids` and the original session ids never leave the machine. | They are gold labels. `benchmark-parity.test.ts` requires the documents of every history to hash the same as the ones the Python adapter built. |
 | Namespace context | One fixed paragraph (Supermemory's documented `supportingContext`), identical for all 500 namespaces, describing the format of the data. | A documented customer-facing setting. It was written from the dataset's format and contains nothing about any question or answer. |
-| Retrieval | One search call per question. The query is the question text, unchanged. Search parameters come from the run config and are the same for every question. | A single documented API call per question keeps the trace simple and rules out per-question tuning. |
+| Retrieval | One search call per question. The query is the question text, unchanged. Search parameters come from the run's settings and are the same for every question. | A single documented API call per question keeps the trace simple and rules out per-question tuning. |
 | Answering prompt | One prompt for all questions. It shows the retrieved items with their session dates and the question date, asks for step-by-step reasoning, and tells the model to say so when the information is missing. It does not vary by question type. | The question type is part of the gold record; branching on it would leak it. |
-| Answering model | Set in the run config with a written rationale; recorded in every trace. | The rationale is in each config under `[reader]`. |
+| Answering model | Set in the run's settings with a written rationale; recorded in every trace. | The rationale is in each settings file under `[reader]`. |
 
 ## Things a reviewer should know
 
