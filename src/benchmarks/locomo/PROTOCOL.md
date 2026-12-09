@@ -79,9 +79,7 @@ file calls its OpenAI client, the port makes the harness's recorded judge call w
 arguments. The prompt (`ACCURACY_PROMPT`), model (`gpt-4o-mini`, an alias; the served snapshot is
 recorded per call), temperature 0, JSON response format and label rule
 (`json.loads(extract_json(text))["label"] == "CORRECT"`) follow the file. `upstream.test.ts` checks
-the prompt against the file's text, and `benchmark-parity.test.ts` requires every judge request and
-label, against a stand-in judge, to equal what the Python adapter recorded when it executed the
-file. Category 5 is not asked, as `evals.py` and `llm_judge.py` skip it. Aggregation follows
+the prompt against the file's text. Category 5 is not asked, as `evals.py` and `llm_judge.py` skip it. Aggregation follows
 `generate_scores.py`: mean per category and mean over all judged questions.
 
 - `judge_runs` (default 1) repeats the judge call. The per-question score is the mean of its labels;
@@ -98,9 +96,6 @@ file. Category 5 is not asked, as `evals.py` and `llm_judge.py` skip it. Aggrega
 - `protocol verify <run>` recomputes the score from the traces and checks them against the ledger.
 - A run writes `official/mem0_llm_judge_input.json`, the `--input_file` of Mem0's script. Re-judging
   costs OpenAI calls.
-- `src/protocol/tests/benchmark-parity.test.ts` judges a sample answer to each of the 1,540 questions
-  with the adapter against a stand-in judge and requires every request, label and score, and the
-  category means, to equal what the Python adapter recorded.
 
 ## 6. Points a reviewer may want to weigh
 

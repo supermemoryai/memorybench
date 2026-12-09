@@ -52,9 +52,7 @@ with the authors first. The raw media (about 3.1 GB) is not downloaded.
   (`common_eval.sh:26`); at most 10 attempts (`evaluate_qa.py:1240`). The model and the reasoning
   effort are read from the pinned `common_eval.sh` when the adapter loads. The prompt is carried in
   `protocol-prompts.ts`, the other values are constants in `protocol.ts`, and the request is built by
-  a port of the authors' judge client (`judgeRequestBody` in `evaluate-qa.ts`).
-  `benchmark-parity.test.ts` requires every judge request to equal the one the authors' own argument
-  parser, config builder and judge client produced in the Python adapter. The request goes to the
+  a port of the authors' judge client (`judgeRequestBody` in `evaluate-qa.ts`). The request goes to the
   OpenAI Responses API, as theirs does (`:505`), with the body their client builds. Correct means
   `str(accuracy).lower() == "true"` (`:750`).
 - **Fallback is never silent.** The authors' loop is ported as written: three empty replies, or one
@@ -65,11 +63,8 @@ with the authors first. The raw media (about 3.1 GB) is not downloaded.
 - **Aggregation.** The authors' `summarize_atm` (`:963`), ported in `evaluate-qa.ts`: mean score over
   all questions (the headline, `qs`) and per type.
 - **Re-check.** `official/predictions.jsonl` is the authors' input format. The command in
-  the official scores (`report.json`, under `official`) runs their `evaluate_qa.py` on it. `benchmark-parity.test.ts` scores a sample answer
-  to each of the 1,044 questions and requires every per-question result and the summary to equal
-  what the Python adapter recorded with the authors' `run_atm` and `summarize_atm` executed from the
-  pinned file. `atm-scorers.test.ts` compares the ported scorers with what the authors' functions
-  returned on adversarial inputs.
+  the official scores (`report.json`, under `official`) runs their `evaluate_qa.py` on it. `upstream.test.ts`
+  checks the ported prompt texts against the pinned upstream files.
 
 ## 3. How the paper's memory systems receive the corpus, and what we ingest
 
@@ -100,9 +95,7 @@ Tags: ...
 We render each item with a port (`memory-text.ts`) of the authors' `format_media_text` /
 `format_email_text` (`utils.py:207, 240`): one document per item, 11,034 in all (6,742 emails, 3,759
 photos, 533 videos), in one namespace. `[benchmark].memory_text = "sgm"` (default) is the first row;
-`"short_caption"` is the mem0 row. `benchmark-parity.test.ts` requires the documents, in both modes,
-to hash the same as the ones the Python adapter built by calling the authors' functions from the
-pinned file.
+`"short_caption"` is the mem0 row.
 
 Two caveats a reviewer should know. Each baseline then wraps the record in its own way (MemoryOS:
 "Help me remember this image [id]: ...", `memoryos_baseline.py:689`); we send the record as it is.

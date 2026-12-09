@@ -1,13 +1,7 @@
 /**
- * The doubles and the normal form the parity tests share with the Python fixture generator that recorded
- * fixtures/pipeline/*.json (scripts/protocol/parity_fixtures.py in the history before the Python runner was
- * removed). Everything here is a line-by-line port of that script: a difference in it is a difference in the test,
- * not in the runner.
- *
- * The orchestrator searches every question before it answers any; the Python runner searched and answered one
- * question at a time. The records are the same and their order is not, so the fixtures were recorded with the
- * positions in the ledger left out (`seq`, `ledger_seq` and the like) and the ledger records sorted. Whether each
- * trace cites the right ledger records is what `verifyRun` checks, and its result is part of every fixture.
+ * Shared test doubles (`parityLLM`, `VirtualTime`, `ParitySupermemory`) and canonical normalization
+ * helpers used by the protocol tests (`provider-run.test.ts`, `resume.test.ts`, `replay.test.ts`,
+ * `pipeline-replay.test.ts`, `upstream.test.ts`).
  */
 
 import { createHash } from "crypto"

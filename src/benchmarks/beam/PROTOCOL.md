@@ -77,10 +77,9 @@ refuses to load the tier until the other nine chat files are pinned
   dispatches to. The function receives a stand-in for the authors' model object whose `invoke` goes
   through the harness's recorded judge call. The prompt text, the substitution of rubric item and
   response, the parsing of the judge's JSON, and the arithmetic are ported from the authors' code;
-  the tests that hold the port to it are listed at the end of this section.
+  `upstream.test.ts` checks the judge prompt and event-alignment messages against the pinned files.
 - **Judge model and parameters.** `gpt-4.1-mini`, temperature 0, as set in the pinned `src/llm.py`.
-  They are constants in `protocol.ts`; `benchmark-parity.test.ts` compares them with the values the
-  Python adapter read from that file. The authors set nothing else: no maximum length, no seed, no
+  They are constants in `protocol.ts`. The authors set nothing else: no maximum length, no seed, no
   response format.
 - **Nine abilities.** One judge call per rubric nugget with `unified_llm_judge_base_prompt`. The judge
   returns a score (the prompt asks for 0, 0.5 or 1) and a reason. The question's score is the mean of
@@ -97,15 +96,9 @@ refuses to load the tier until the other nine chat files are pinned
   scores, as in the paper's Table 1 (the script itself stops at the ten columns). No pass rate.
 - **Recheck.** The official scores (`report.json`, under `official`) → `official_format_export` writes `official/<tier>/<n>/results-memorybench.json`
   (the authors' answer-file format) and `evaluation-results-memorybench.json` (their evaluation-file
-  format) and gives the command that runs their `report_results.py` on them.
-
-Tests hold the port to the authors' functions. `benchmark-parity.test.ts` runs a sample answer to
-every question of the 100K, 500K and 1M tiers through this adapter against a stand-in judge and
-requires every judge request, every per-question result and the tier aggregate to equal what the
-Python adapter recorded with the authors' functions executed from the pinned files.
-`semantics.test.ts` compares the ports of json_repair and `kendalltau` with what the Python packages
-returned. `upstream.test.ts` compares the judge prompt and the two event-alignment messages with
-the text recorded from the pinned files.
+  format) and gives the command that runs their `report_results.py` on them. `upstream.test.ts`
+  compares the judge prompt and the two event-alignment messages with the text recorded from the
+  pinned files.
 
 ## 3. What the protocol leaves free, and what we chose
 
@@ -150,8 +143,7 @@ reports the score without it.
 3. **Scores are not checked.** A judge reply of 0.75 or 2 is averaged as it is, as in the official code.
 4. **`json_repair`** is the authors' fallback parser (0.44.1 in their requirements). The harness
    carries a TypeScript port of that version (`src/protocol/json-repair.ts`), so the fallback is
-   always available; `semantics.test.ts` compares the port with what the package returned on
-   malformed JSON.
+   always available.
 5. **Event lines.** Blank lines, a heading line, or numbering are all "events" to the official split.
    Nothing is cleaned on our side; the reader prompt asks for a bare list.
 6. **Undefined tau.** `kendalltau` returns nan when a rank list is constant; the official code would
@@ -160,8 +152,7 @@ reports the score without it.
 7. **Event ordering reports `tau_norm`**, not `final_score` (`tau_norm × F1`), although both are
    computed. We follow `report_results.py`.
 8. **Rubrics are matched to answers by position** in the probing-questions file. Our export keeps
-   that order; `pipeline-parity.test.ts` requires the export files of an offline run to equal the
-   ones the Python runner wrote.
+   that order.
 9. **File naming.** `run_evaluation.py` writes `evaluation-<answers file>`; `report_results.py` only
    reads names containing `evaluation-results`. Our names (`results-memorybench.json`) satisfy both.
 10. **Unpinned judge snapshot.** The official model id is the alias `gpt-4.1-mini`. Each trace records

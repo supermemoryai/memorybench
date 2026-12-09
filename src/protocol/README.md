@@ -127,14 +127,13 @@ These are enforced by the code and re-checked by `protocol verify`.
 1. **The authors' scoring, ported and held to their code.** Judge prompts and
    scoring functions are TypeScript ports of the benchmark authors' own files at
    a pinned commit (each benchmark's `pins.toml`); each port names the file it
-   follows. The tests hold what the authors' code produced, recorded by running
-   it: every judge prompt character for character, and judge outcomes and
-   aggregates over the full datasets and on inputs built to reach edge cases. A
-   pin that moves to another file version fails the tests until the texts are
-   checked again. The reported runs themselves were scored by the authors' files,
-   executed unmodified by the Python runner. Every run still writes its results
-   in the authors' file formats with the command that runs their own script on
-   them (`official/`, below).
+   follows. `upstream.test.ts` checks every judge and reader prompt character for
+   character against the pinned files — a pin that moves to another file version
+   fails the tests until the texts are checked again. The reported runs
+   themselves were scored by the authors' files, executed unmodified by the
+   Python runner. Every run still writes its results in the authors' file
+   formats with the command that runs their own script on them (`official/`,
+   below).
 2. **Public API, with one declared exception.** Supermemory is called through its
    documented v5 REST endpoints with an ordinary API key. Request bodies are
    restricted to documented fields; anything else is refused before a run starts.
@@ -310,8 +309,7 @@ the machine that made the run. And LongMemEval's `print_qa_metrics.py` asserts
 that every label came from a judge reported as exactly `gpt-4o-2024-08-06`; it
 stops on the reported runs, whose judge was reached through a router that reports
 the model as `openai/gpt-4o-2024-08-06`. The aggregation used here is the one
-that script defines; the fixtures hold it to the Python runner's, which was
-compared with the script's output on synthetic verdicts.
+that script defines.
 
 ### Tests and checks
 
