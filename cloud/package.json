@@ -1,0 +1,32 @@
+{
+  "name": "memorybench-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "alchemy dev",
+    "deploy": "alchemy deploy",
+    "deploy:prod": "alchemy deploy --stage prod --yes",
+    "destroy": "alchemy destroy",
+    "check-types": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7",
+    "@effect/platform-bun": "4.0.1",
+    "@effect/platform-node": "4.0.1",
+    "alchemy": "2.0.0-beta.83",
+    "effect": "4.0.1"
+  },
+  "overrides": {
+    "@effect/platform-node-shared": "4.0.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20260729.1",
+    "@types/bun": "^1.2.14",
+    "@types/node": "^25.0.0",
+    "typescript": "^5.9.3"
+  },
+  "patchedDependencies": {
+    "alchemy@2.0.0-beta.83": "patches/alchemy@2.0.0-beta.83.patch"
+  }
+}

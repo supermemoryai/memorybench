@@ -19,4 +19,9 @@ __pycache__/
 ui/node_modules/
 ui/.next/
 ui/tsconfig.tsbuildinfo
+
+# Cloud (Alchemy)
+cloud/node_modules/
+.alchemy/
+cloud/.alchemy/
 .DS_Store

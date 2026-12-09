@@ -1,0 +1,32 @@
+diff --git a/lib/Cloudflare/Workers/LocalWorkerProvider.js b/lib/Cloudflare/Workers/LocalWorkerProvider.js
+index c720ecf705531c46c1a8abafac13affc7680a047..787c2d2801c64bb526afc99526e48dc211a31d28 100644
+--- a/lib/Cloudflare/Workers/LocalWorkerProvider.js
++++ b/lib/Cloudflare/Workers/LocalWorkerProvider.js
+@@ -604,7 +604,7 @@ export const LocalWorkerProvider = () => LocalProvider.make(Worker, LOCAL_PROVID
+             const walk = (dir) => Effect.gen(function* () {
+                 const entries = yield* fs.readDirectory(dir);
+                 for (const entry of entries.sort()) {
+-                    if (entry === "node_modules" || entry === ".git")
++                    if (entry === "node_modules" || entry === ".git" || entry === ".alchemy" || entry === "data")
+                         continue;
+                     const file = path.join(dir, entry);
+                     const stat = yield* fs.stat(file);
+diff --git a/src/Cloudflare/Workers/LocalWorkerProvider.ts b/src/Cloudflare/Workers/LocalWorkerProvider.ts
+index f63e5863beea85a654eea9368be7af8db312be4a..cf20bcd4d1b1e7220d6d42912f0c69850b6f0403 100644
+--- a/src/Cloudflare/Workers/LocalWorkerProvider.ts
++++ b/src/Cloudflare/Workers/LocalWorkerProvider.ts
+@@ -729,7 +729,13 @@ export const LocalWorkerProvider = () =>
+               Effect.gen(function* () {
+                 const entries = yield* fs.readDirectory(dir);
+                 for (const entry of entries.sort()) {
+-                  if (entry === "node_modules" || entry === ".git") continue;
++                  if (
++                    entry === "node_modules" ||
++                    entry === ".git" ||
++                    entry === ".alchemy" ||
++                    entry === "data"
++                  )
++                    continue;
+                   const file = path.join(dir, entry);
+                   const stat = yield* fs.stat(file);
+                   if (stat.type === "Directory") {

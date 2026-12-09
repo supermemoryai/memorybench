@@ -1,0 +1,173 @@
+name: Run Cloud Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Benchmark to run
+        type: choice
+        required: true
+        default: locomo
+        options:
+          - locomo
+          - longmemeval
+          - beam
+          - atmbench
+          - convomem
+      provider:
+        description: Memory provider
+        type: choice
+        required: true
+        default: supermemory
+        options:
+          - supermemory
+          - filesystem
+          - rag
+          - mem0
+          - zep
+      preset:
+        description: Published preset or config name (e.g. published, beam100k, beam500k, beam1m; empty for non-preset)
+        type: string
+        default: published
+      config:
+        description: Optional path to a TOML config file inside the repo (overrides preset)
+        type: string
+        default: ""
+      run_id:
+        description: Run ID (leave blank to auto-generate; reuse an existing ID to resume)
+        type: string
+        default: ""
+      limit:
+        description: Optional question limit for smoke tests
+        type: string
+        default: ""
+      answering_model:
+        description: Optional answering model override (e.g. sonnet-4.5, gpt-4o)
+        type: string
+        default: ""
+      judge_model:
+        description: Optional judge model override
+        type: string
+        default: ""
+      benchmark_config:
+        description: Optional JSON for --benchmark-config (e.g. {"tier":"500K"})
+        type: string
+        default: ""
+      force:
+        description: Clear existing R2 checkpoint and start fresh
+        type: boolean
+        default: false
+      wait:
+        description: Poll until completion (use for short smoke runs; leave false for multi-hour runs)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    name: Launch ${{ inputs.benchmark }} (${{ inputs.provider }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Trigger cloud runner
+        id: trigger
+        env:
+          RUNNER_URL: ${{ vars.MEMORYBENCH_RUNNER_URL }}
+          RUNNER_AUTH_TOKEN: ${{ secrets.RUNNER_AUTH_TOKEN }}
+          INPUT_BENCHMARK: ${{ inputs.benchmark }}
+          INPUT_PROVIDER: ${{ inputs.provider }}
+          INPUT_PRESET: ${{ inputs.preset }}
+          INPUT_CONFIG: ${{ inputs.config }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          INPUT_LIMIT: ${{ inputs.limit }}
+          INPUT_ANSWERING_MODEL: ${{ inputs.answering_model }}
+          INPUT_JUDGE_MODEL: ${{ inputs.judge_model }}
+          INPUT_BENCHMARK_CONFIG: ${{ inputs.benchmark_config }}
+          INPUT_FORCE: ${{ inputs.force }}
+          INPUT_WAIT: ${{ inputs.wait }}
+          GIT_SHA: ${{ github.sha }}
+          TRIGGERED_BY: ${{ github.actor }}
+        run: |
+          if [ -z "$RUNNER_URL" ]; then
+            echo "MEMORYBENCH_RUNNER_URL repository variable is not set." >&2
+            exit 1
+          fi
+          if [ -z "$RUNNER_AUTH_TOKEN" ]; then
+            echo "RUNNER_AUTH_TOKEN repository secret is not set." >&2
+            exit 1
+          fi
+
+          BASE_URL="${RUNNER_URL%/}"
+          RUN_ID="$INPUT_RUN_ID"
+          if [ -z "$RUN_ID" ]; then
+            TS="$(date -u +%Y%m%d-%H%M%S)"
+            SHORT_SHA="$(echo "$GIT_SHA" | cut -c1-7)"
+            RUN_ID="${INPUT_BENCHMARK}-${INPUT_PROVIDER}-${SHORT_SHA}-${TS}"
+          fi
+
+          PAYLOAD="$(python3 - <<'PY'
+          import json, os
+
+          body = {
+              "runId": os.environ["RUN_ID"],
+              "benchmark": os.environ["INPUT_BENCHMARK"],
+              "provider": os.environ["INPUT_PROVIDER"],
+              "gitSha": os.environ["GIT_SHA"],
+              "triggeredBy": os.environ["TRIGGERED_BY"],
+          }
+          if os.environ["INPUT_CONFIG"]:
+              body["config"] = os.environ["INPUT_CONFIG"]
+          elif os.environ["INPUT_PRESET"]:
+              body["preset"] = os.environ["INPUT_PRESET"]
+          if os.environ["INPUT_LIMIT"]:
+              body["limit"] = int(os.environ["INPUT_LIMIT"])
+          if os.environ["INPUT_ANSWERING_MODEL"]:
+              body["answeringModel"] = os.environ["INPUT_ANSWERING_MODEL"]
+          if os.environ["INPUT_JUDGE_MODEL"]:
+              body["judge"] = os.environ["INPUT_JUDGE_MODEL"]
+          if os.environ["INPUT_BENCHMARK_CONFIG"]:
+              body["benchmarkConfig"] = json.loads(os.environ["INPUT_BENCHMARK_CONFIG"])
+          if os.environ["INPUT_FORCE"].lower() == "true":
+              body["force"] = True
+          print(json.dumps(body))
+          PY
+          )"
+
+          echo "Starting run $RUN_ID on $BASE_URL..."
+          RESPONSE="$(curl -fsS -X POST "$BASE_URL/runs" \
+            -H "Authorization: Bearer $RUNNER_AUTH_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD")"
+          echo "$RESPONSE"
+
+          {
+            echo "### MemoryBench Cloud Run"
+            echo ""
+            echo "- **Run ID:** \`$RUN_ID\`"
+            echo "- **Benchmark:** \`$INPUT_BENCHMARK\`"
+            echo "- **Provider:** \`$INPUT_PROVIDER\`"
+            echo "- **Commit:** \`$GIT_SHA\`"
+            echo "- **Status URL:** \`$BASE_URL/runs/$RUN_ID\`"
+            echo "- **Logs URL:** \`$BASE_URL/runs/$RUN_ID/logs\`"
+            echo "- **Report URL:** \`$BASE_URL/reports/$RUN_ID/report/index.html\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$INPUT_WAIT" = "true" ]; then
+            while true; do
+              sleep 15
+              STATUS_JSON="$(curl -fsS "$BASE_URL/runs/$RUN_ID" \
+                -H "Authorization: Bearer $RUNNER_AUTH_TOKEN")"
+              STATUS="$(echo "$STATUS_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')"
+              echo "[$(date -u +%H:%M:%S)] status=$STATUS"
+              if [ "$STATUS" = "completed" ]; then
+                echo "$STATUS_JSON"
+                break
+              fi
+              if [ "$STATUS" = "failed" ] || [ "$STATUS" = "cancelled" ]; then
+                echo "$STATUS_JSON" >&2
+                exit 1
+              fi
+            done
+          fi
