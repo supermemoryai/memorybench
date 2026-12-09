@@ -139,19 +139,28 @@ export class ProtocolContext {
     private readonly provider: Provider,
     runtime: ProtocolRuntime = {}
   ) {
-    this.cfg = cfg
-    this.hooks = loaded.hooks
     this.env = runtime.env ?? process.env
+    const resolvedCfg: Config = structuredClone(cfg)
+    if (resolvedCfg.providers && typeof resolvedCfg.providers === "object") {
+      resolvedCfg.providers = Object.fromEntries(
+        Object.entries(resolvedCfg.providers).map(([name, pcfg]) => [
+          name,
+          pcfg && typeof pcfg === "object" ? resolveProviderConfig(pcfg, this.env) : pcfg,
+        ])
+      )
+    }
+    this.cfg = resolvedCfg
+    this.hooks = loaded.hooks
     this.log = runtime.log ?? ((m) => console.log(m))
     this.clock = runtime.clock ?? (() => Date.now() / 1000)
     const sleep = runtime.sleep ?? realSleep
-    this.cfgSha = sha256Text(canonical(cfg))
+    this.cfgSha = sha256Text(canonical(this.cfg))
     // A run can ask its questions against the store another run ingested and froze ([run].ingest_from),
     // so several readers or protocols are compared on exactly the same memories.
-    let ingestFrom: string | null = cfg.run.ingest_from ?? null
+    let ingestFrom: string | null = this.cfg.run.ingest_from ?? null
     // A run can also re-judge the answers another run recorded ([run].answers_from): same retrieved
     // context, same answers, a different judge. Nothing is searched or answered again.
-    this.answersFrom = cfg.run.answers_from ?? null
+    this.answersFrom = this.cfg.run.answers_from ?? null
     this.answersRun = this.answersFrom ? openRun(join(dirname(dir), this.answersFrom)) : null
     if (this.answersRun) {
       const src = this.answersRun.manifest()
@@ -161,12 +170,12 @@ export class ProtocolContext {
       if (ingestFrom) throw new StageError("set either ingest_from or answers_from, not both")
       ingestFrom = src.store?.ingest_from || this.answersFrom
       // The answers belong to the source run's reader; this run records that, not a reader of its own.
-      if (!("reader" in cfg)) cfg.reader = { ...src.config.reader }
+      if (!("reader" in this.cfg)) this.cfg.reader = { ...src.config.reader }
     }
     this.ingestFrom = ingestFrom
     this.storeRun = ingestFrom ? openRun(join(dirname(dir), ingestFrom)) : null
     this.ledger = new Ledger(join(dir, "ledger.jsonl"))
-    const tcfg = cfg.transport ?? {}
+    const tcfg = this.cfg.transport ?? {}
     this.transport = new Transport(this.ledger, {
       maxAttempts: tcfg.max_attempts ?? 8,
       backoffBase: tcfg.backoff_base ?? 1,
@@ -174,13 +183,13 @@ export class ProtocolContext {
       fetch: runtime.fetch,
       monotonic: runtime.clock ?? (() => performance.now() / 1000),
     })
-    const table = cfg[provider.name]
+    const table = this.cfg[provider.name]
     this.store =
       table && provider.openDocumentStore
         ? provider.openDocumentStore(this.transport, {
             provider: table,
-            search: cfg.search ?? {},
-            ingest: cfg.ingest ?? {},
+            search: this.cfg.search ?? {},
+            ingest: this.cfg.ingest ?? {},
             env: this.env,
             clock: this.clock,
             sleep,
@@ -192,14 +201,14 @@ export class ProtocolContext {
       )
     }
     // Model choices are never implicit: each one carries a written reason that is published with the run.
-    if (!String(cfg.reader?.rationale ?? "").trim()) {
+    if (!String(this.cfg.reader?.rationale ?? "").trim()) {
       throw new StageError(
         "[reader].rationale is required: state why this answering model was chosen"
       )
     }
     if (
-      cfg.benchmark?.judge_model_override &&
-      !String(cfg.judge?.override_rationale ?? "").trim()
+      this.cfg.benchmark?.judge_model_override &&
+      !String(this.cfg.judge?.override_rationale ?? "").trim()
     ) {
       throw new StageError(
         "[judge].override_rationale is required when the official judge model is replaced"
@@ -956,28 +965,37 @@ export class ProtocolContext {
   }
 }
 
-export function resolveOpenAICompatibleConfig(
-  pcfg: { base_url?: string; api_key_env: string; model_prefix?: string },
+export function resolveProviderConfig(
+  pcfg: Record<string, any>,
   env: Record<string, string | undefined>
-): { baseUrl: string; apiKey: string; modelPrefix: string } {
-  const configuredKey = env[pcfg.api_key_env]
-  if (configuredKey) {
-    return {
-      baseUrl: pcfg.base_url ?? "https://api.openai.com/v1",
-      apiKey: configuredKey,
-      modelPrefix: pcfg.model_prefix ?? "",
-    }
-  }
+): Record<string, any> {
+  if ((pcfg.type ?? "openai_compatible") !== "openai_compatible") return pcfg
   if (
     pcfg.api_key_env === "OPENROUTER_API_KEY" &&
+    !env[pcfg.api_key_env] &&
     (pcfg.model_prefix ?? "") === "openai/" &&
     env.OPENAI_API_KEY
   ) {
+    const { model_prefix: _dropped, ...rest } = pcfg
     return {
-      baseUrl: "https://api.openai.com/v1",
-      apiKey: env.OPENAI_API_KEY,
-      modelPrefix: "",
+      ...rest,
+      base_url: "https://api.openai.com/v1",
+      api_key_env: "OPENAI_API_KEY",
     }
   }
-  throw new StageError(`environment variable ${pcfg.api_key_env} is not set`)
+  return pcfg
+}
+
+export function resolveOpenAICompatibleConfig(
+  pcfg: { type?: string; base_url?: string; api_key_env: string; model_prefix?: string },
+  env: Record<string, string | undefined>
+): { baseUrl: string; apiKey: string; modelPrefix: string } {
+  const effective = resolveProviderConfig(pcfg, env)
+  const apiKey = env[effective.api_key_env]
+  if (!apiKey) throw new StageError(`environment variable ${effective.api_key_env} is not set`)
+  return {
+    baseUrl: effective.base_url ?? "https://api.openai.com/v1",
+    apiKey,
+    modelPrefix: effective.model_prefix ?? "",
+  }
 }

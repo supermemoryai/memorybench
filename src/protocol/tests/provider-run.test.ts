@@ -21,7 +21,8 @@ import type {
 } from "../../types/provider"
 import type { UnifiedSession } from "../../types/unified"
 import { logger } from "../../utils/logger"
-import { openRun, readJson } from "../files"
+import { openRun, readJson, StageError } from "../files"
+import { auditRun } from "../audit"
 import { readLedger } from "../ledger"
 import { protocolFactory } from "../registry"
 import { buildReport } from "../report"
@@ -302,6 +303,187 @@ describe("a protocol benchmark with a provider's own ingest and search", () => {
       const bench = protocolFactory("atm_bench")({})
       const verification = verifyRun(dir, bench.aggregate.bind(bench), bench.rowExtras?.bind(bench))
       expect(verification.checks.filter((c) => !c.ok)).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 120_000)
+
+  test("OpenAI fallback records direct api.openai.com in manifest, omits false router deviation, and blocks mid-run endpoint switch", async () => {
+    const { Orchestrator } = await import("../../orchestrator")
+    const root = mkdtempSync(join(tmpdir(), "provider-fallback-"))
+    const vt = new VirtualTime(1_800_000_000)
+    const llm = parityLLM("beam", "gpt-4o")
+    const openRouterSettings = () => ({
+      run: {
+        id: "beam-direct-fallback",
+        benchmark: "beam",
+        subset: { max_units: 1, max_questions_per_unit: 2 },
+      },
+      benchmark: { tier: "100K" },
+      providers: {
+        openai: {
+          type: "openai_compatible",
+          base_url: "https://openrouter.ai/api/v1",
+          api_key_env: "OPENROUTER_API_KEY",
+          model_prefix: "openai/",
+          rpm: 60,
+        },
+      },
+      reader: { provider: "openai", model: "gpt-4o", rationale: "offline fallback test" },
+      judge: { provider: "openai" },
+    })
+
+    const directHosts = new Set<string>()
+    const directModels: string[] = []
+    const directFetch = async (url: string, init: RequestInit) => {
+      const u = new URL(url)
+      directHosts.add(u.host)
+      const body = typeof init.body === "string" ? JSON.parse(init.body) : {}
+      if (body.model) directModels.push(body.model)
+      return u.host === "api.openai.com"
+        ? llm.handle({ method: init.method ?? "GET", url: u, body })
+        : json(599, { error: `unexpected host ${u.host}` })
+    }
+
+    try {
+      await new Orchestrator(root).run({
+        provider: "mem0",
+        benchmark: "beam",
+        judgeModel: "official",
+        runId: "beam-direct-fallback",
+        settings: openRouterSettings(),
+        concurrency: { default: 1 },
+        runtime: {
+          env: { OPENAI_API_KEY: "sk-fake-direct-key" },
+          sleep: vt.sleep,
+          clock: vt.time,
+          log: () => {},
+          fetch: directFetch,
+        },
+      })
+
+      const dir = join(root, "beam-direct-fallback")
+      const manifest = openRun(dir).manifest()
+      expect([...directHosts]).toEqual(["api.openai.com"])
+      expect(directModels.every((m) => !m.startsWith("openai/"))).toBe(true)
+      expect(manifest.config.providers.openai).toEqual({
+        type: "openai_compatible",
+        base_url: "https://api.openai.com/v1",
+        api_key_env: "OPENAI_API_KEY",
+        rpm: 60,
+      })
+      expect(
+        manifest.deviations_from_official_protocol.some(
+          (d: string) => d.includes("openrouter.ai") || d.includes("through a router")
+        )
+      ).toBe(false)
+
+      const report = readJson(join(dir, "report.json"))
+      expect(
+        report.official.deviations_from_official_protocol.some(
+          (d: string) => d.includes("openrouter.ai") || d.includes("through a router")
+        )
+      ).toBe(false)
+
+      const bench = protocolFactory("beam")({ tier: "100K" })
+      const verification = verifyRun(dir, bench.aggregate.bind(bench), bench.rowExtras?.bind(bench))
+      expect(verification.checks.filter((c) => !c.ok)).toEqual([])
+      expect(auditRun(dir).filter((c) => !c.ok)).toEqual([])
+
+      const html = readFileSync(
+        buildReport(dir, bench.aggregate.bind(bench), bench.rowExtras?.bind(bench)),
+        "utf8"
+      )
+      expect(html).not.toContain("openrouter.ai")
+      expect(html).not.toContain("through a router")
+
+      // Resuming with the same direct-OpenAI environment matches config_sha256.
+      await new Orchestrator(root).run({
+        provider: "mem0",
+        benchmark: "beam",
+        judgeModel: "official",
+        runId: "beam-direct-fallback",
+        settings: openRouterSettings(),
+        concurrency: { default: 1 },
+        runtime: {
+          env: { OPENAI_API_KEY: "sk-fake-direct-key" },
+          sleep: vt.sleep,
+          clock: vt.time,
+          log: () => {},
+          fetch: directFetch,
+        },
+      })
+
+      // Resuming with OPENROUTER_API_KEY now set refuses a silent mid-run provider switch.
+      const switched = await new Orchestrator(root)
+        .run({
+          provider: "mem0",
+          benchmark: "beam",
+          judgeModel: "official",
+          runId: "beam-direct-fallback",
+          settings: openRouterSettings(),
+          concurrency: { default: 1 },
+          runtime: {
+            env: { OPENROUTER_API_KEY: "sk-fake-or-key", OPENAI_API_KEY: "sk-fake-direct-key" },
+            sleep: vt.sleep,
+            clock: vt.time,
+            log: () => {},
+            fetch: directFetch,
+          },
+        })
+        .then(
+          () => null,
+          (exc) => exc as Error
+        )
+      expect(switched).toBeInstanceOf(StageError)
+      expect(switched?.message).toContain("configuration differs")
+
+      // When OPENROUTER_API_KEY is present, OpenRouter is used and the router deviation is recorded.
+      const routerHosts = new Set<string>()
+      const routerModels: string[] = []
+      const routerCfg = openRouterSettings()
+      routerCfg.run.id = "beam-via-openrouter"
+      await new Orchestrator(root).run({
+        provider: "mem0",
+        benchmark: "beam",
+        judgeModel: "official",
+        runId: "beam-via-openrouter",
+        settings: routerCfg,
+        concurrency: { default: 1 },
+        runtime: {
+          env: { OPENROUTER_API_KEY: "sk-fake-or-key", OPENAI_API_KEY: "sk-fake-direct-key" },
+          sleep: vt.sleep,
+          clock: vt.time,
+          log: () => {},
+          fetch: async (url, init) => {
+            const u = new URL(url)
+            routerHosts.add(u.host)
+            const body = typeof init.body === "string" ? JSON.parse(init.body) : {}
+            if (body.model) routerModels.push(body.model)
+            return u.host === "openrouter.ai"
+              ? llm.handle({ method: init.method ?? "GET", url: u, body })
+              : json(599, { error: `unexpected host ${u.host}` })
+          },
+        },
+      })
+
+      const routerDir = join(root, "beam-via-openrouter")
+      const routerManifest = openRun(routerDir).manifest()
+      expect([...routerHosts]).toEqual(["openrouter.ai"])
+      expect(routerModels.every((m) => m.startsWith("openai/"))).toBe(true)
+      expect(routerManifest.config.providers.openai.base_url).toBe("https://openrouter.ai/api/v1")
+      expect(routerManifest.config.providers.openai.model_prefix).toBe("openai/")
+      expect(
+        routerManifest.deviations_from_official_protocol.some((d: string) =>
+          d.includes("reached through a router at https://openrouter.ai/api/v1")
+        )
+      ).toBe(true)
+      const routerVerify = verifyRun(
+        routerDir,
+        bench.aggregate.bind(bench),
+        bench.rowExtras?.bind(bench)
+      )
+      expect(routerVerify.checks.filter((c) => !c.ok)).toEqual([])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

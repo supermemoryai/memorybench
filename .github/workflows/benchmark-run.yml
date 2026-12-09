@@ -106,6 +106,7 @@ jobs:
             SHORT_SHA="$(echo "$GIT_SHA" | cut -c1-7)"
             RUN_ID="${INPUT_BENCHMARK}-${INPUT_PROVIDER}-${SHORT_SHA}-${TS}"
           fi
+          export RUN_ID
 
           PAYLOAD="$(python3 - <<'PY'
           import json, os

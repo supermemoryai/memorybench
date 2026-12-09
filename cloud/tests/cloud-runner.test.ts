@@ -3,7 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "os"
 import { join, resolve } from "path"
 import { R2RunSyncClient } from "../container/r2-sync.ts"
-import { resolveOpenAICompatibleConfig } from "../../src/orchestrator/protocol.ts"
+import {
+  resolveOpenAICompatibleConfig,
+  resolveProviderConfig,
+} from "../../src/orchestrator/protocol.ts"
 import {
   buildRunCliArgs,
   createContainerApp,
@@ -160,10 +163,20 @@ describe("cloud runner CLI argument construction", () => {
 
   test("supports OpenRouter when configured and falls back to direct OPENAI_API_KEY", () => {
     const pcfg = {
+      type: "openai_compatible",
       base_url: "https://openrouter.ai/api/v1",
       api_key_env: "OPENROUTER_API_KEY",
       model_prefix: "openai/",
+      rpm: 60,
     }
+    expect(resolveProviderConfig(pcfg, { OPENROUTER_API_KEY: "or-key" })).toEqual(pcfg)
+    expect(resolveProviderConfig(pcfg, { OPENAI_API_KEY: "oa-key" })).toEqual({
+      type: "openai_compatible",
+      base_url: "https://api.openai.com/v1",
+      api_key_env: "OPENAI_API_KEY",
+      rpm: 60,
+    })
+    expect(resolveProviderConfig(pcfg, {})).toEqual(pcfg)
     expect(resolveOpenAICompatibleConfig(pcfg, { OPENROUTER_API_KEY: "or-key" })).toEqual({
       baseUrl: "https://openrouter.ai/api/v1",
       apiKey: "or-key",
@@ -175,6 +188,120 @@ describe("cloud runner CLI argument construction", () => {
       modelPrefix: "",
     })
     expect(() => resolveOpenAICompatibleConfig(pcfg, {})).toThrow("OPENROUTER_API_KEY")
+  })
+})
+
+describe("benchmark-run.yml workflow trigger script", () => {
+  function extractTriggerScript(): string {
+    const workflowPath = resolve(import.meta.dir, "..", "..", ".github", "workflows", "benchmark-run.yml")
+    const yaml = readFileSync(workflowPath, "utf8")
+    const marker = "        run: |\n"
+    const start = yaml.indexOf(marker)
+    if (start < 0) throw new Error("trigger run block not found in benchmark-run.yml")
+    return yaml
+      .slice(start + marker.length)
+      .split("\n")
+      .map((line) => (line.startsWith("          ") ? line.slice(10) : line))
+      .join("\n")
+  }
+
+  test("exports RUN_ID to Python and posts valid JSON payload for both generated and explicit run IDs", async () => {
+    const script = extractTriggerScript()
+    const received: { path: string; auth: string | null; body: Record<string, unknown> }[] = []
+
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url)
+        if (req.method === "POST" && url.pathname === "/runs") {
+          const body = (await req.json()) as Record<string, unknown>
+          received.push({
+            path: url.pathname,
+            auth: req.headers.get("authorization"),
+            body,
+          })
+          return Response.json({ ok: true, runId: body.runId }, { status: 202 })
+        }
+        return Response.json({ error: "not found" }, { status: 404 })
+      },
+    })
+
+    const summaryDir = makeTempDir("mb-gh-summary-")
+    try {
+      const baseEnv: Record<string, string> = {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        RUNNER_URL: `${server.url.origin}/`,
+        RUNNER_AUTH_TOKEN: "test-runner-token",
+        INPUT_BENCHMARK: "beam",
+        INPUT_PROVIDER: "supermemory",
+        INPUT_PRESET: "beam100k",
+        INPUT_CONFIG: "",
+        INPUT_RUN_ID: "",
+        INPUT_LIMIT: "",
+        INPUT_ANSWERING_MODEL: "",
+        INPUT_JUDGE_MODEL: "",
+        INPUT_BENCHMARK_CONFIG: '{"tier":"100K"}',
+        INPUT_FORCE: "true",
+        INPUT_WAIT: "false",
+        GIT_SHA: "9ab0357deadbeef",
+        TRIGGERED_BY: "tester",
+        GITHUB_STEP_SUMMARY: join(summaryDir, "summary-auto.md"),
+      }
+
+      // Case 1: auto-generated RUN_ID
+      const autoProc = Bun.spawn(["bash", "-euo", "pipefail", "-c", script], {
+        env: baseEnv,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const autoExit = await autoProc.exited
+      expect(autoExit).toBe(0)
+      expect(received).toHaveLength(1)
+      expect(received[0].auth).toBe("Bearer test-runner-token")
+      expect(String(received[0].body.runId)).toMatch(/^beam-supermemory-9ab0357-\d{8}-\d{6}$/)
+      expect(received[0].body).toMatchObject({
+        benchmark: "beam",
+        provider: "supermemory",
+        preset: "beam100k",
+        benchmarkConfig: { tier: "100K" },
+        force: true,
+        gitSha: "9ab0357deadbeef",
+        triggeredBy: "tester",
+      })
+      expect(readFileSync(baseEnv.GITHUB_STEP_SUMMARY, "utf8")).toContain(
+        String(received[0].body.runId)
+      )
+
+      // Case 2: explicit RUN_ID and config/limit overrides
+      const explicitSummary = join(summaryDir, "summary-explicit.md")
+      const explicitProc = Bun.spawn(["bash", "-euo", "pipefail", "-c", script], {
+        env: {
+          ...baseEnv,
+          INPUT_RUN_ID: "explicit-run-42",
+          INPUT_CONFIG: "src/benchmarks/locomo/configs/locomo.toml",
+          INPUT_LIMIT: "5",
+          INPUT_BENCHMARK_CONFIG: "",
+          INPUT_FORCE: "false",
+          GITHUB_STEP_SUMMARY: explicitSummary,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const explicitExit = await explicitProc.exited
+      expect(explicitExit).toBe(0)
+      expect(received).toHaveLength(2)
+      expect(received[1].body).toEqual({
+        runId: "explicit-run-42",
+        benchmark: "beam",
+        provider: "supermemory",
+        config: "src/benchmarks/locomo/configs/locomo.toml",
+        limit: 5,
+        gitSha: "9ab0357deadbeef",
+        triggeredBy: "tester",
+      })
+    } finally {
+      server.stop(true)
+    }
   })
 })
 
