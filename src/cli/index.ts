@@ -7,6 +7,8 @@ import { statusCommand } from "./commands/status"
 import { listQuestionsCommand } from "./commands/list-questions"
 import { showFailuresCommand } from "./commands/show-failures"
 import { serveCommand } from "./commands/serve"
+import { dolphinbenchCommand } from "./commands/dolphinbench"
+import { protocolCommand } from "./commands/protocol"
 import { getAvailableProviders } from "../providers"
 import { getAvailableBenchmarks } from "../benchmarks"
 import { listModelsByProvider, MODEL_ALIASES, DEFAULT_ANSWERING_MODEL } from "../utils/models"
@@ -27,12 +29,18 @@ Commands:
   show-failures   Show failed questions from a run with full debugging data
   status          Check run status
   serve           Start the web UI server
+  dolphinbench    DolphinBench (agent + simulated apps); see src/benchmarks/dolphinbench/README.md
+  protocol        fetch | verify | report | audit | compare for runs under a benchmark's own protocol
+                  (run --preset / --config); see src/protocol/README.md
   help            Show help (use 'help providers', 'help models', 'help benchmarks' for details)
 
 Examples:
   bun run src/index.ts run -p supermemory -b locomo -j gpt-4o -r run1
   bun run src/index.ts run -p supermemory -b locomo -j gpt-4o -r run1 -m sonnet-4.5
   bun run src/index.ts run -p mem0 -b longmemeval -j gemini-2.5-flash -r run2 -m opus-4.5
+  bun run src/index.ts run -p mem0 -b beam -m sonnet-4.5 -r mem0-beam    # BEAM's own prompt, judge and scoring
+  bun run src/index.ts run -p supermemory -b locomo --preset published   # the settings behind the published number
+  bun run src/index.ts run -c src/benchmarks/beam/configs/beam100k-sol.toml -r final1-beam100k-sol
   bun run src/index.ts run -p filesystem -b locomo -j gpt-4o -r run-fs
   bun run src/index.ts run -p rag -b locomo -j gpt-4o -r run-rag
   bun run src/index.ts compare -p supermemory,filesystem,rag -b locomo -j gpt-4o -r compare1
@@ -45,6 +53,7 @@ Options:
   -m, --answering-model  Answering model (default: ${DEFAULT_ANSWERING_MODEL})
   -q, --question-id      Question ID (for test command)
   --force                Clear checkpoint and start fresh
+  --preset, -c           Run under the benchmark's protocol with named settings (see 'run' without arguments)
 
 Run 'bun run src/index.ts help <topic>' for more details:
   help providers   - List all memory providers
@@ -151,10 +160,23 @@ Available benchmark datasets for evaluation:
                  Tests: user facts, assistant facts, preferences, implicit connections
                  Source: HuggingFace Salesforce/ConvoMem (downloaded on first use)
 
+  beam           BEAM - long conversations probed for ten memory abilities (100K, 500K, 1M tokens)
+                 Runs under its authors' protocol: their rubric judge and aggregation, with any provider
+                 Source: pinned files, fetched with 'protocol fetch'
+
+  atmbench       ATM-Bench - questions over one archive of emails, images and videos
+                 Runs under its authors' protocol: their per-type scorers, with any provider
+                 Source: pinned files, fetched with 'protocol fetch'
+
+LoCoMo and LongMemEval also run under their authors' protocols (pinned data, the official judge and
+aggregation) when a run names its settings: --preset published, --preset <name> or --config <file>.
+
 Usage:
   -b locomo        Run LoCoMo benchmark
   -b longmemeval   Run LongMemEval benchmark
   -b convomem      Run ConvoMem benchmark
+  -b beam          Run BEAM (tier 100K; another with --benchmark-config '{"tier":"500K"}')
+  -b atmbench      Run ATM-Bench
 `)
 }
 
@@ -189,6 +211,12 @@ export async function cli(args: string[]): Promise<void> {
       break
     case "serve":
       await serveCommand(commandArgs)
+      break
+    case "dolphinbench":
+      await dolphinbenchCommand(commandArgs)
+      break
+    case "protocol":
+      await protocolCommand(commandArgs)
       break
     case "help":
     case "--help":

@@ -1,0 +1,39 @@
+# Every upstream file the LoCoMo adapter depends on: where it comes from, the exact commit, and the sha256 it must
+# have. `protocol fetch` downloads them into data/protocol/cache/ and refuses any file whose hash differs. The dataset
+# is not copied into this repository. Mem0's judge prompt and judge function (Apache-2.0) are ported in
+# protocol-prompts.ts and protocol.ts. LoCoMo's own evaluation scripts (CC BY-NC 4.0) are not pinned, fetched or
+# ported; protocol.ts cites them by commit and sha256 in a run's manifest. Datasets keep their own licenses.
+
+[sources.locomo]
+repo = "https://github.com/snap-research/locomo"
+commit = "3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376"
+license = "CC BY-NC 4.0"
+url_template = "https://raw.githubusercontent.com/snap-research/locomo/{commit}/{path}"
+[sources.locomo.files]
+"data/locomo10.json" = "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4"
+
+# Mem0's original LoCoMo LLM-judge ("J" score, arXiv 2504.19413). Not part of the
+# official LoCoMo protocol; it is the metric most memory vendors report. The
+# directory was deleted upstream on 2026-06-13, so the pin is the last commit that has it.
+[sources.mem0_locomo_judge]
+repo = "https://github.com/mem0ai/mem0"
+commit = "aae5989e78a6188b3b047c104d960c9ad0927e75"
+license = "Apache-2.0"
+url_template = "https://raw.githubusercontent.com/mem0ai/mem0/{commit}/{path}"
+[sources.mem0_locomo_judge.files]
+"evaluation/metrics/llm_judge.py" = "ac2e242f6ea0b817ba1b229ff9e5271f6846b7b8a9aefa8a5a5a81ea58df3b3c"
+"evaluation/prompts.py" = "407bea1c1453dc6832c234bb1ed936d401d796fabcc0b28337a47ba63517d3ba"
+
+# Mem0's "J" judge imports extract_json from the mem0 package; the function is
+# ported from this pinned file. evals.py and generate_scores.py are not ported:
+# they are the reference for which questions are judged (category 5 is skipped) and
+# for the aggregation (mean per category, mean over all judged questions).
+[sources.mem0_locomo_support]
+repo = "https://github.com/mem0ai/mem0"
+commit = "aae5989e78a6188b3b047c104d960c9ad0927e75"
+license = "Apache-2.0"
+url_template = "https://raw.githubusercontent.com/mem0ai/mem0/{commit}/{path}"
+[sources.mem0_locomo_support.files]
+"mem0/memory/utils.py" = "06992dc0fee87276e6b58d81bd87d3925fda5d5e0c5dcb7fecbd834f569cffe6"
+"evaluation/evals.py" = "26ceb5a177a7523a58e8894b9b73b0b8c034a258a3c67090b75db40068dbebc9"
+"evaluation/generate_scores.py" = "b416a27f21e723413d3acfaa7e2990d11324904995a4d0300bbcb0113f73f5ee"

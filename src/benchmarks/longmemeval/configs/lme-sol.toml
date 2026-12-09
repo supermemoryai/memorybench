@@ -1,0 +1,72 @@
+# FULL RUN. LongMemEval-S, 500 questions, one namespace per question Questions, second reader, on the same frozen memories.
+# Settings were fixed on dev data before this run.
+[run]
+benchmark = "longmemeval_s"
+namespace_prefix = "smevals"
+ingest_from = "ordered1-lme"
+dev_unit_keys = ["e47becba", "118b2229", "51a45a95", "58bf7951", "1e043500", "0a995998", "6d550036", "gpt4_59c863d7", "b5ef892d", "e831120c", "8a2466db", "06878be2", "75832dbd", "0edc2aef", "35a27287", "gpt4_59149c77", "gpt4_f49edff3", "71017276", "b46e15ed", "gpt4_fa19884c", "6a1eabeb", "6aeb4375", "830ce83f", "852ce960", "945e3d21", "7161e7e2", "c4f10528", "89527b6b", "e9327a54", "4c36ccef", "0862e8bf_abs"]
+
+[supermemory]
+base_url = "https://api.supermemory.ai"
+api_key_env = "SUPERMEMORY_API_KEY"
+# Requests per minute for this process (documents, status checks, searches). Every process running at
+# the same time shares the account's limit of 500 a minute.
+rpm = 80
+reference_date = "question"
+reference_date_rationale = """Benchmark histories are dated 2022-2024. Without a reference date, search reads \
+date phrases in a question ("last week", "in April") against the real current date, which no deployed \
+application would experience: an application asks at the time of the conversation."""
+
+[transport]
+max_attempts = 12                        # per request, with backoff capped at 60 s: about 6 minutes of patience
+
+[ingest]
+# Sessions go in one at a time per namespace: each is fully processed before the next is sent, as in an
+# application, where sessions arrive hours or days apart. Posting them back to back lets Supermemory process
+# them side by side, and a later session can then be recorded as the older version of a fact.
+concurrency = 120                         # namespaces in parallel
+max_in_flight = 1
+wait_first_poll_seconds = 50
+wait_poll_seconds = 25
+wait_timeout_minutes = 120
+stuck_minutes = 15                       # not started after this long: delete it and post it again
+poll_seconds = 30
+timeout_minutes = 720
+max_reposts = 3                          # a document Supermemory reports as failed is posted again, unchanged
+[ingest.body]
+dreaming = "instant"
+
+[search]
+searchMode = "hybrid"
+limit = 30
+include = { related = true }           # memories Supermemory linked to each result
+
+[context]
+order = "rank"
+
+[answer]
+concurrency = 16
+
+# OpenAI models are reached through OpenRouter because no funded OpenAI key was available. Declared as a deviation.
+[providers.openai]
+type = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+model_prefix = "openai/"
+
+[providers.anthropic]
+type = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[judge]
+provider = "openai"
+concurrency = 32
+
+[reader]
+provider = "openai"
+model = "gpt-6.2-sol"
+rationale = """Newest OpenAI Sol-tier (mid-tier) model listed by OpenAI's models endpoint on 2026-11-18. \
+Second reader from a different lab at the same tier, on the same frozen memories, to show the result \
+does not depend on one vendor's model."""
+drop_params = ["temperature"]
+params = { max_tokens = 16000 }

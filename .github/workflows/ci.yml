@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Typecheck and Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Install root dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck root
+        run: bunx tsc --noEmit
+
+      - name: Cache pinned protocol datasets
+        uses: actions/cache@v4
+        with:
+          path: data/protocol/cache
+          key: protocol-cache-${{ hashFiles('src/benchmarks/*/pins.toml') }}
+
+      - name: Fetch pinned protocol datasets
+        run: bun run src/index.ts protocol fetch
+
+      - name: Run root tests
+        run: bun test
+
+      - name: Install cloud dependencies
+        working-directory: cloud
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck cloud
+        working-directory: cloud
+        run: bun run check-types
+
+      - name: Run cloud tests
+        working-directory: cloud
+        run: bun test
+
+  docker:
+    name: Build and Smoke-Test Container Image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build container image
+        run: docker build --build-arg GIT_SHA=${{ github.sha }} -t memorybench-ci:test .
+
+      - name: Smoke-test container entrypoint
+        run: |
+          CID="$(docker run -d -p 18080:8080 memorybench-ci:test)"
+          trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/health; then
+              echo ""
+              exit 0
+            fi
+            sleep 0.5
+          done
+          docker logs "$CID"
+          exit 1

@@ -4,6 +4,7 @@ import { orchestrator, CheckpointManager } from "../../orchestrator"
 import { getAvailableProviders } from "../../providers"
 import { getAvailableBenchmarks } from "../../benchmarks"
 import { logger } from "../../utils/logger"
+import { runStopping } from "./run"
 
 interface SearchArgs {
   provider?: string
@@ -66,9 +67,11 @@ export async function searchCommand(args: string[]): Promise<void> {
     return
   }
 
-  await orchestrator.search({
-    provider: parsed.provider as ProviderName,
-    benchmark: parsed.benchmark as BenchmarkName,
-    runId: parsed.runId,
-  })
+  await runStopping(() =>
+    orchestrator.search({
+      provider: parsed.provider as ProviderName,
+      benchmark: parsed.benchmark as BenchmarkName,
+      runId: parsed.runId,
+    })
+  )
 }

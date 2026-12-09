@@ -105,7 +105,7 @@ export class CheckpointManager {
     // If we get here, all retries failed or it was a non-retriable error
     try {
       unlinkSync(tempPath)
-    } catch { }
+    } catch {}
     throw lastError
   }
 
@@ -240,6 +240,26 @@ export class CheckpointManager {
     this.save(checkpoint)
   }
 
+  /**
+   * Marks a question's phase as started. For a run under a protocol, a phase that was already started and did
+   * not complete counts as a restart of the question.
+   */
+  beginPhase(
+    checkpoint: RunCheckpoint,
+    questionId: string,
+    phase: "search" | "answer" | "evaluate",
+    countRestart = false
+  ): number {
+    const q = checkpoint.questions[questionId]
+    const interrupted = ["in_progress", "failed"].includes(q.phases[phase].status)
+    if (countRestart && interrupted) q.restarts = (q.restarts ?? 0) + 1
+    this.updatePhase(checkpoint, questionId, phase, {
+      status: "in_progress",
+      startedAt: new Date().toISOString(),
+    })
+    return q.restarts ?? 0
+  }
+
   getPhaseStatus(
     checkpoint: RunCheckpoint,
     questionId: string,
@@ -286,12 +306,12 @@ export class CheckpointManager {
       evaluated: questions.filter((q) => q.phases.evaluate.status === "completed").length,
       ...(episodesTotal > 0
         ? {
-          indexingEpisodes: {
-            total: episodesTotal,
-            completed: episodesCompleted,
-            failed: episodesFailed,
-          },
-        }
+            indexingEpisodes: {
+              total: episodesTotal,
+              completed: episodesCompleted,
+              failed: episodesFailed,
+            },
+          }
         : {}),
     }
   }
@@ -309,6 +329,12 @@ export class CheckpointManager {
     const source = this.load(sourceRunId)
     if (!source) {
       throw new Error(`Source checkpoint not found: ${sourceRunId}`)
+    }
+    if (existsSync(join(this.getRunPath(sourceRunId), "manifest.json"))) {
+      // Its plan, ledger and traces stay with the run; a new run reuses them by naming it in its settings
+      throw new Error(
+        `${sourceRunId} runs under a benchmark's protocol: start the new run from settings that name it in [run] ingest_from or answers_from`
+      )
     }
 
     // Get the index of the phase to start from

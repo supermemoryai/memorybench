@@ -1,0 +1,91 @@
+# ATM-Bench ("According to Me: Long-Term Personalized Referential Memory QA",
+# Mei, Chen, Yang, Hou, Li, Byrne; arXiv 2603.01990). The data is not copied into
+# this repository; the scoring, judge and item rendering are ported in evaluate-qa.ts,
+# normalizer.ts, memory-text.ts and protocol-prompts.ts. The code is MIT, the data is
+# CC BY-NC 4.0.
+
+# The authors' evaluation code and the code that renders memory items as text.
+#
+# Ported (the reported runs executed these files; the re-check command still does):
+#   memqa/utils/evaluator/evaluate_qa.py   run_atm, run_llm_judge, summarize_atm, the number
+#                                          exact-match and list Jaccard scorers, judge prompt
+#                                          building and response parsing, the judge client's
+#                                          request construction (EvaluatorLLM._chat_openai)
+#   memqa/utils/evaluator/config.py        LLM_JUDGE_PROMPT, EVALUATOR_CONFIG (judge model,
+#                                          fallback model, retry threshold, max tokens)
+#   memqa/utils/evaluator/normalizer.py    answer normalisation used by the scorers
+#   memqa/utils/evaluator/qtype_utils.py   question-type constants
+#   memqa/utils/evaluator/evaluate_retrieval/comprehensive_eval.py   Recall@k
+#   memqa/utils/evaluator/evaluate_retrieval/joint_accuracy.py       Joint@k
+#   memqa/retrieve/utils.py                format_media_text, format_email_text and their
+#                                          default field sets (the text every memory-system
+#                                          baseline is given)
+#   memqa/global_config.py                 OPENAI_CONFIG (the judge config inherits from it)
+#   memqa/__init__.py                      package marker, needed to run evaluate_qa.py
+#
+# Read, not executed (they fix protocol facts the adapter and its tests rely on):
+#   scripts/QA_Agent/common_eval.sh        the evaluation command every baseline script runs:
+#                                          judge model, `--judge-reasoning-effort minimal`,
+#                                          retrieval k values
+#   scripts/QA_Agent/*/run.sh              which text fields each memory-system baseline ingests
+#   memqa/qa_agent_baselines/MMRag/config.py        the answer prompt shared by the baselines. Its PROMPTS
+#                                          constant is carried in protocol-prompts.ts, and is the reader
+#                                          prompt when a run sets reader_prompt = "authors"
+#   memqa/qa_agent_baselines/MMRag/mmrag_utils.py   how evidence text is laid out for the answerer
+#   memqa/qa_agent_baselines/HippoRag2/data_adapter.py   HippoRAG2's own item template
+#   memqa/qa_agent_baselines/MemoryOS/memoryos_baseline.py   chronological ingestion order
+#   memqa/qa_agent_baselines/Mempalace/data_adapter.py   ranked hits -> de-duplicated item ids
+#   agent_systems/prompts/system_prompt.txt, agent_systems/prepare_sandbox.py
+#                                          the answer format asked of agents; question type is
+#                                          withheld from the answerer
+#   docs/*.md, README.md                   the written protocol and the published results table
+[sources.atm_code]
+repo = "https://github.com/JingbiaoMei/ATM-Bench"
+commit = "ef4e5dff1a47ec71213a06e359f02753defa8fb1"
+license = "MIT"
+url_template = "https://raw.githubusercontent.com/JingbiaoMei/ATM-Bench/{commit}/{path}"
+[sources.atm_code.files]
+"memqa/__init__.py" = "59d69be58192eb7cc38166689c928994034262a6bf2259b854804f01696a5531"
+"memqa/global_config.py" = "5c242793620a94bed2bd90dd06791607c7991f1277c291c19f21d4e5a1dafa77"
+"memqa/retrieve/utils.py" = "aa5f8535de74a171feed9bed0c08099ddfdfba3acb27e611a24013d97967720a"
+"memqa/utils/evaluator/config.py" = "2a72ab0c4b18a31570bcfe014d877dac3be648de85393d67f0b09d3e6b9fc179"
+"memqa/utils/evaluator/evaluate_qa.py" = "0581963c1c6b9729398d8007f3d40664b2c026499c9cbf0436a92f77dcb1b66e"
+"memqa/utils/evaluator/normalizer.py" = "1980cce4fbd572d11d2317725cb955d99cf55cf20e8645cd4ba6908fbdcf0e3d"
+"memqa/utils/evaluator/qtype_utils.py" = "9186fe0f409b99384a0d78c988d1dbdfd66a74546f254ce1f1ed46e3cc115518"
+"memqa/utils/evaluator/evaluate_retrieval/comprehensive_eval.py" = "eeda90fa3338b84906048b918ae0d6efdaf675ef28442884784a4f3e0d5c4d7b"
+"memqa/utils/evaluator/evaluate_retrieval/joint_accuracy.py" = "5d76ae106ea0f3b145a8e1acb1295dcd3e0191feb53696ce62d31395b0287234"
+"scripts/QA_Agent/common_eval.sh" = "bf01f02f91464deca36b2261abb4841ba1837388c46833389de46ca4da14b4e2"
+"scripts/QA_Agent/MMRAG/run.sh" = "d9f316291835c95b1d9c14d9651e9ff12a7417308d6bc1bf831d78e58d93103e"
+"scripts/QA_Agent/mem0/run.sh" = "a5e3968a043bd63cb3d449715f6e768f10fbd769e169b07aa195a409eaa6517a"
+"scripts/QA_Agent/A-Mem/run.sh" = "782b6d4153399e6f03dde53d6c3eb36a0c83d82a61338bec39f7fe3b0d65e4d1"
+"scripts/QA_Agent/MemoryOS/run.sh" = "af8cbd6b6c7bef88afe91a708e85c1e36898503110f9687506fdcd056e42ae83"
+"scripts/QA_Agent/Mempalace/run.sh" = "15d3c52e25843ec36194955916026997b0f53ac7ffbab0608f3d58324e52f1a7"
+"scripts/QA_Agent/SimpleMem/run.sh" = "3693e2b678df20210568f6843abb354806a162b2a277969536ef66ce894ab4d6"
+"scripts/QA_Agent/HippoRag2/run.sh" = "a12467b569559443c329703a5ee024d526a58dcd5e8e2de9867af9c473040c46"
+"memqa/qa_agent_baselines/MMRag/config.py" = "1b2ca06806aec9347f801ed7e321d1de3703c5824d6f6e6cc2775b80bde3d56c"
+"memqa/qa_agent_baselines/MMRag/mmrag_utils.py" = "4501c4efed93142e2e96a0269d15b23d8aed1420d054e99c284815f48a15d50b"
+"memqa/qa_agent_baselines/HippoRag2/data_adapter.py" = "10f847e17179f4b215dbca2ee5dd59d026de344c7a1ee26e7c79a9fb43535d1e"
+"memqa/qa_agent_baselines/MemoryOS/memoryos_baseline.py" = "e15ba9d9827e8562cc2a323a1c63320deb6fa3b47c4cc535191827b2e22b782e"
+"memqa/qa_agent_baselines/Mempalace/data_adapter.py" = "ea2aa456a11691a4818f650cfc87be73cdd4a7715fecec24071fe50654830d5b"
+"agent_systems/prompts/system_prompt.txt" = "2168bf2c49ec9582a4f10a50425f4daa15b072b8104d14fce5fd3057f7a45430"
+"agent_systems/prepare_sandbox.py" = "eed77adbaa56a6be657d5f1353b2a7316d944549a355caf290c8e57335eca869"
+"docs/metrics.md" = "03a49cbde1bb277e1edd2b566be88a1c51330e6fbb505b01a045fd0a1789e56b"
+"docs/reproducibility.md" = "aa8f6e68f84611d80bacbf7a09489784953c46a394f07ac785ea68226856b4f5"
+"docs/baseline.md" = "70415fc9eb1d50474448b53876bb4b5f8176d6984de7d384d44640597b20cc35"
+"README.md" = "f9d6bf9a216e98354f61bb908ba76fff8f2749e80c927c814eba764f11c8dc71"
+
+# The dataset. Only the text files are pinned and fetched: the two question files, the
+# emails, and the authors' precomputed image and video memory (captions, OCR, tags,
+# timestamp, reverse-geocoded location; produced with Qwen3-VL-2B-Instruct). The raw
+# media (3,759 JPEG, 533 MP4, about 3.1 GB) is not downloaded.
+[sources.atm_data]
+repo = "https://huggingface.co/datasets/Jingbiao/ATM-Bench"
+commit = "78e826dc07e97466b2f54443831ef9a83ab8b27c"
+license = "CC BY-NC 4.0"
+url_template = "https://huggingface.co/datasets/Jingbiao/ATM-Bench/resolve/{commit}/{path}"
+[sources.atm_data.files]
+"data/atm-bench/atm-bench.json" = "ab6eaa9df62fb4162e0f5eecd98768a7e3ae721e32d2db2cf227ff41e3295762"
+"data/atm-bench/atm-bench-hard.json" = "acd35f2a172a9741d970d2cf21184ff0af8d79a8bf59967fc8aa33d619f6af4a"
+"data/raw_memory/email/emails.json" = "5c82c38e7f18923a9eba3af321663a8a5bd70e94e0d5e59e987141c71219a8af"
+"data/processed_memory/image_batch_results.json" = "7204e8b4ab1a0fea97f2003058213742d47589e09636941f8d83b2e77c33e0a1"
+"data/processed_memory/video_batch_results.json" = "88ed14ce32afde1a4d54d5b77a0e7f84305b543186307be6c9bc34119342727a"

@@ -16,6 +16,7 @@ import { buildContextString } from "../../types/prompts"
 import { ConcurrentExecutor } from "../concurrent"
 import { resolveConcurrency } from "../../types/concurrency"
 import { countTokens } from "../../utils/tokens"
+import type { ProtocolContext } from "../protocol"
 
 type LanguageModel =
   | ReturnType<typeof createOpenAI>
@@ -82,7 +83,8 @@ export async function runAnswerPhase(
   checkpoint: RunCheckpoint,
   checkpointManager: CheckpointManager,
   questionIds?: string[],
-  provider?: Provider
+  provider?: Provider,
+  protocol?: ProtocolContext | null
 ): Promise<void> {
   const questions = benchmark.getQuestions()
   const targetQuestions = questionIds
@@ -103,11 +105,14 @@ export async function runAnswerPhase(
     return
   }
 
-  const { client, modelConfig } = getAnsweringModel(checkpoint.answeringModel)
+  // Under a protocol the reader is the one the run's settings name, reached through the run's recorder
+  const { client, modelConfig } = protocol
+    ? { client: null, modelConfig: null }
+    : getAnsweringModel(checkpoint.answeringModel)
   const concurrency = resolveConcurrency("answer", checkpoint.concurrency, provider?.concurrency)
 
   logger.info(
-    `Generating answers for ${pendingQuestions.length} questions using ${modelConfig.displayName} (concurrency: ${concurrency})...`
+    `Generating answers for ${pendingQuestions.length} questions using ${modelConfig?.displayName ?? checkpoint.answeringModel} (concurrency: ${concurrency})...`
   )
 
   await ConcurrentExecutor.execute(
@@ -119,12 +124,26 @@ export async function runAnswerPhase(
       const resultFile = checkpoint.questions[question.questionId].phases.search.resultFile!
 
       const startTime = Date.now()
-      checkpointManager.updatePhase(checkpoint, question.questionId, "answer", {
-        status: "in_progress",
-        startedAt: new Date().toISOString(),
-      })
+      const restarts = checkpointManager.beginPhase(
+        checkpoint,
+        question.questionId,
+        "answer",
+        Boolean(protocol)
+      )
 
       try {
+        if (protocol || !client || !modelConfig) {
+          // The benchmark's own reader request, sent once; the exchange goes into the question's trace
+          const answered = await protocol!.answer(question.questionId, restarts)
+          checkpointManager.updatePhase(checkpoint, question.questionId, "answer", {
+            status: "completed",
+            ...answered,
+            completedAt: new Date().toISOString(),
+          })
+          logger.progress(index + 1, total, `Answered ${question.questionId}`)
+          return { questionId: question.questionId, durationMs: answered.durationMs }
+        }
+
         const searchData = JSON.parse(readFileSync(resultFile, "utf8"))
         const context: unknown[] = searchData.results || []
         const questionDate = checkpoint.questions[question.questionId]?.questionDate

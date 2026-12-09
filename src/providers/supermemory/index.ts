@@ -5,8 +5,12 @@ import type {
   IngestResult,
   SearchOptions,
   IndexingProgressCallback,
+  DocumentStore,
+  DocumentStoreSettings,
 } from "../../types/provider"
 import type { UnifiedSession } from "../../types/unified"
+import type { Transport } from "../../protocol/transport"
+import { SupermemoryDocuments } from "./documents"
 import { logger } from "../../utils/logger"
 import { SUPERMEMORY_PROMPTS } from "./prompts"
 
@@ -213,6 +217,10 @@ export class SupermemoryProvider implements Provider {
 
   async clear(containerTag: string): Promise<void> {
     logger.warn(`Clear not implemented for Supermemory - containerTag: ${containerTag}`)
+  }
+
+  openDocumentStore(transport: Transport, settings: DocumentStoreSettings): DocumentStore {
+    return new SupermemoryDocuments(transport, settings)
   }
 }
 

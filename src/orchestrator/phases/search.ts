@@ -7,13 +7,15 @@ import { CheckpointManager } from "../checkpoint"
 import { logger } from "../../utils/logger"
 import { ConcurrentExecutor } from "../concurrent"
 import { resolveConcurrency } from "../../types/concurrency"
+import type { ProtocolContext } from "../protocol"
 
 export async function runSearchPhase(
   provider: Provider,
   benchmark: Benchmark,
   checkpoint: RunCheckpoint,
   checkpointManager: CheckpointManager,
-  questionIds?: string[]
+  questionIds?: string[],
+  protocol?: ProtocolContext | null
 ): Promise<void> {
   const questions = benchmark.getQuestions()
   const targetQuestions = questionIds
@@ -30,6 +32,8 @@ export async function runSearchPhase(
     logger.info("No questions pending search")
     return
   }
+
+  protocol?.requireFrozen()
 
   const resultsDir = checkpointManager.getResultsDir(checkpoint.runId)
   if (!existsSync(resultsDir)) {
@@ -49,12 +53,30 @@ export async function runSearchPhase(
       const containerTag = checkpoint.questions[question.questionId].containerTag
 
       const startTime = Date.now()
-      checkpointManager.updatePhase(checkpoint, question.questionId, "search", {
-        status: "in_progress",
-        startedAt: new Date().toISOString(),
-      })
+      const restarts = checkpointManager.beginPhase(
+        checkpoint,
+        question.questionId,
+        "search",
+        Boolean(protocol)
+      )
 
       try {
+        if (protocol) {
+          // One search, recorded in the question's trace; the results stay in that file
+          const searched = await protocol.search(
+            question.questionId,
+            restarts,
+            benchmark.searchLimit ?? 10
+          )
+          checkpointManager.updatePhase(checkpoint, question.questionId, "search", {
+            status: "completed",
+            ...searched,
+            completedAt: new Date().toISOString(),
+          })
+          logger.progress(index + 1, total, `Searched ${question.questionId}`)
+          return { questionId: question.questionId, durationMs: searched.durationMs }
+        }
+
         const results = await provider.search(question.question, {
           containerTag,
           limit: benchmark.searchLimit ?? 10,
