@@ -105,11 +105,9 @@ has since been folded into the orchestrator, so the phases, the checkpoint and
 the report are the ones every memorybench run has. Neither step changed what is
 ingested, searched, asked, judged or scored. Two things hold the code to that:
 
-- **Fixtures recorded from the Python runner** (`src/protocol/tests/fixtures`):
-  over the full pinned datasets, every document, search query, reader request,
-  judge request, score and aggregate; whole offline runs of every reported
-  settings file; and the authors' own functions on inputs built to reach their
-  edge cases. `bun test src/protocol` compares the TypeScript with all of it.
+- **Upstream prompt checks** (`upstream.test.ts` + `src/protocol/tests/fixtures/upstream.json`):
+  checks that every ported judge and reader prompt text still matches the pinned
+  upstream benchmark commits.
 - **The recorded runs.** With the run directories at hand, the tests run the
   reported runs again through the orchestrator, answering each request from the
   run's ledger. The requests sent, the traces, the official exports and the
@@ -325,18 +323,13 @@ RUNS=<a directory of run directories> bun test src/protocol/tests/replay.test.ts
 Run `protocol fetch` before the tests: they read the pinned datasets. The second
 line replays recorded runs and is skipped without `RUNS`.
 
-- **Offline parity** (`pipeline-parity.test.ts`, 8 tests): the settings chain of
-  every benchmark (store, readers, re-judges, templates) run through the
-  orchestrator against in-process fakes, with injected HTTP errors, a document
-  that fails once and one that sticks. Every ledger record, every record file,
-  the HTML report and the result of `verifyRun` must equal what the Python
-  runner produced. The fixtures were recorded from the Python runner at commit
-  `1d6beaf` with positions in the ledger left out and the ledger records sorted,
-  because of the order difference described above.
-- **Another provider** (`provider-run.test.ts`): BEAM and ATM-Bench with an
+- **Upstream prompt texts** (`upstream.test.ts`): checks every benchmark's
+  ported reader and judge prompt text against `fixtures/upstream.json` and the
+  pinned upstream SHA-256s.
+- **Another provider & OpenAI fallback** (`provider-run.test.ts`): BEAM and ATM-Bench with an
   in-memory provider that has no document store: the provider's `ingest` and
   `search`, the benchmark's reader request and judge, the official scores in
-  `report.json`, and `verifyRun`.
+  `report.json`, direct OpenAI fallback, and `verifyRun`.
 - **Recorded runs** (`pipeline-replay.test.ts`, with `RUNS`): the twelve reported
   question runs and their seventeen re-judging runs replay exactly through the
   orchestrator: 104,985 recorded requests re-sent, none extra, and every recorded
@@ -358,10 +351,8 @@ line replays recorded runs and is skipped without `RUNS`.
 
 `<run>` is a run id under `data/runs` or a run directory.
 
-The fixtures in `src/protocol/tests/fixtures` were recorded by scripts that ran
-the Python runner and the authors' code (`scripts/protocol/*_fixtures.py` at
-commit `1d6beaf`); the unattended driver that made the reported
-runs (`scripts/protocol/reported_runs.py`) is at the same commit.
+The retired Python runner (`src/protocol/*.py`) and its unattended driver
+(`scripts/protocol/reported_runs.py`) remain in git history at commit `1d6beaf`.
 
 ## How a run under a protocol differs from a standard run
 

@@ -16,9 +16,6 @@ run's settings have a `[supermemory]` table; any other provider ingests and sear
 
 The corpus and the question files are read at run time from the authors' files, fetched at a fixed
 commit and checked against a recorded sha256 (`pins.toml`). Neither is copied into this repository.
-The scorer test fixture `src/protocol/tests/fixtures/atm_scorers.json` has inputs made of questions
-and reference answers; they are stored enciphered with a keystream taken from the pinned question
-files, so they can be read only beside the dataset.
 The authors' prompts and scoring code are carried in this repository as TypeScript:
 `protocol-prompts.ts` holds their judge prompt (`memqa/utils/evaluator/config.py`) and the answer
 prompt of their baselines (`memqa/qa_agent_baselines/MMRag/config.py`); `evaluate-qa.ts` holds ports
