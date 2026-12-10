@@ -11,7 +11,7 @@ permissions:
 jobs:
   check:
     name: Typecheck and Test
-    runs-on: ubuntu-24.04
+    runs-on: peak-ubuntu-24.04-4
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -54,7 +54,7 @@ jobs:
 
   docker:
     name: Build and Smoke-Test Container Image
-    runs-on: ubuntu-24.04
+    runs-on: peak-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
       - name: Checkout
