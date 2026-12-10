@@ -530,6 +530,8 @@ class Run:
         icfg = self.cfg.get("ingest", {})
         first = icfg.get("wait_first_poll_seconds", 0)
         interval = icfg.get("wait_poll_seconds", 10)
+        backoff = float(icfg.get("wait_poll_backoff", 1.5))
+        max_interval = float(icfg.get("wait_poll_max_seconds", 120.0))
         timeout = icfg.get("wait_timeout_minutes", 60) * 60
         while True:
             pending = [e for e in rec["docs"] if not e.get("ready_at")]
@@ -550,7 +552,7 @@ class Run:
                     raise StageError(f"{unit.key}: document {entry['id']} was not processed within the wait timeout")
                 # A document that is slow is asked about less and less often, so one stuck document does not
                 # use up the request budget.
-                polls[entry["id"]] = (time.time() + step, min(step * 1.5, 120.0))
+                polls[entry["id"]] = (time.time() + step, min(step * backoff, max_interval))
             else:
                 if not asked:
                     soonest = min(polls.get(e["id"], (self._epoch(e.get("reposted_at") or e["posted_at"]) + first, 0))[0]

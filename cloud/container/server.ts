@@ -151,6 +151,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
   let activeSync: R2RunSyncClient | null = null
   let activeRunDir: string | null = null
   let syncTimer: ReturnType<typeof setInterval> | null = null
+  let syncInFlight: Promise<void> | null = null
   let activeTask: Promise<void> | null = null
   let cancelRequested = false
 
@@ -235,20 +236,32 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
     return runSubprocess([pythonBin, ...pyArgs], env, logPath, trackActive)
   }
 
-  async function flushSync(): Promise<void> {
+  async function flushSync(waitForInFlight = false): Promise<void> {
+    if (syncInFlight) {
+      if (!waitForInFlight) return
+      await syncInFlight
+    }
     if (!activeSync || !activeRunDir || !progress) return
-    try {
-      if (!existsSync(activeRunDir) && progress.logTail.length > 0) {
-        mkdirSync(activeRunDir, { recursive: true })
-        writeFileSync(join(activeRunDir, "runner.log"), `${progress.logTail.join("\n")}\n`, "utf8")
+    const run = (async () => {
+      try {
+        if (!existsSync(activeRunDir!) && progress!.logTail.length > 0) {
+          mkdirSync(activeRunDir!, { recursive: true })
+          writeFileSync(join(activeRunDir!, "runner.log"), `${progress!.logTail.join("\n")}\n`, "utf8")
+        }
+        const uploaded = await activeSync!.syncRunDir(activeRunDir!)
+        progress!.syncedFiles += uploaded
+        progress!.lastSyncAt = new Date().toISOString()
+        progress!.updatedAt = progress!.lastSyncAt
+        await activeSync!.uploadStatus(progress!)
+      } catch (err) {
+        appendLog(`[cloud-sync] warning: ${err instanceof Error ? err.message : String(err)}`)
       }
-      const uploaded = await activeSync.syncRunDir(activeRunDir)
-      progress.syncedFiles += uploaded
-      progress.lastSyncAt = new Date().toISOString()
-      progress.updatedAt = progress.lastSyncAt
-      await activeSync.uploadStatus(progress)
-    } catch (err) {
-      appendLog(`[cloud-sync] warning: ${err instanceof Error ? err.message : String(err)}`)
+    })()
+    syncInFlight = run
+    try {
+      await run
+    } finally {
+      if (syncInFlight === run) syncInFlight = null
     }
   }
 
@@ -362,7 +375,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
       if (cancelRequested) {
         progress.status = "cancelled"
         progress.finishedAt = new Date().toISOString()
-        await flushSync()
+        await flushSync(true)
         return
       }
 
@@ -370,7 +383,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         progress.status = "failed"
         progress.error = `memorybench exited with code ${result.exitCode}`
         progress.finishedAt = new Date().toISOString()
-        await flushSync()
+        await flushSync(true)
         return
       }
 
@@ -427,7 +440,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
       progress.status = "completed"
       progress.finishedAt = new Date().toISOString()
       progress.updatedAt = progress.finishedAt
-      await flushSync()
+      await flushSync(true)
     } catch (err) {
       if (syncTimer) {
         clearInterval(syncTimer)
@@ -439,7 +452,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         progress.finishedAt = new Date().toISOString()
         progress.updatedAt = progress.finishedAt
       }
-      await flushSync()
+      await flushSync(true)
     } finally {
       activeTask = null
     }
@@ -452,7 +465,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
       await Promise.race([activeChild.exited, new Promise((r) => setTimeout(r, 5_000))])
     }
     if (activeTask) await activeTask
-    await flushSync()
+    await flushSync(true)
   }
 
   function isAuthorized(req: Request): boolean {

@@ -34,7 +34,7 @@ on:
           - mem0
           - zep
       preset:
-        description: Published preset or config name (e.g. published, beam100k, beam500k, beam1m; empty for non-preset)
+        description: Published preset or config name (e.g. published, beam100k, beam500k, beam1m, beam10m; empty for non-preset)
         type: string
         default: published
       config:

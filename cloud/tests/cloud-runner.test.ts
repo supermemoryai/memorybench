@@ -356,6 +356,58 @@ describe("R2RunSyncClient", () => {
     })
     expect(readFileSync(join(dstDir, "report", "index.html"), "utf8")).toBe("<html>ok</html>")
   })
+
+  test("syncs append-only ledger.jsonl in bounded chunks and resumes byte offsets after restore", async () => {
+    const secret = "test-internal-secret"
+    const mock = createMockR2Fetch(secret)
+    const srcDir = makeTempDir("mb-r2-ledger-src-")
+    const ledgerPath = join(srcDir, "ledger.jsonl")
+    const line1 = '{"seq":1,"payload":"aaaaaaaaaa"}\n'
+    const line2 = '{"seq":2,"payload":"bbbbbbbbbb"}\n'
+    const line3 = '{"seq":3,"payload":"cccccccccc"}\n'
+    writeFileSync(ledgerPath, line1 + line2)
+
+    const client = new R2RunSyncClient({
+      callbackOrigin: "https://runner.example.com",
+      internalSecret: secret,
+      runId: "sync-ledger-1",
+      fetchImpl: mock.fetchImpl,
+      chunkMaxBytes: 25,
+    })
+
+    const chunks1 = await client.syncRunDir(srcDir)
+    expect(chunks1).toBe(Math.ceil((line1.length + line2.length) / 25))
+    expect(await client.syncRunDir(srcDir)).toBe(0)
+
+    // Restore into a fresh container dir, append line3, and verify only new bytes upload.
+    const dstDir = makeTempDir("mb-r2-ledger-dst-")
+    const resumedClient = new R2RunSyncClient({
+      callbackOrigin: "https://runner.example.com",
+      internalSecret: secret,
+      runId: "sync-ledger-1",
+      fetchImpl: mock.fetchImpl,
+      chunkMaxBytes: 25,
+    })
+    expect(await resumedClient.restoreRunDir(dstDir)).toBe(1)
+    expect(readFileSync(join(dstDir, "ledger.jsonl"), "utf8")).toBe(line1 + line2)
+
+    const putsBeforeAppend = mock.getPutCount()
+    writeFileSync(join(dstDir, "ledger.jsonl"), line1 + line2 + line3)
+    const chunks2 = await resumedClient.syncRunDir(dstDir)
+    expect(chunks2).toBe(Math.ceil(line3.length / 25))
+    expect(mock.getPutCount()).toBe(putsBeforeAppend + chunks2)
+
+    // Final restore into a third dir reproduces all three lines intact.
+    const finalDir = makeTempDir("mb-r2-ledger-final-")
+    const finalClient = new R2RunSyncClient({
+      callbackOrigin: "https://runner.example.com",
+      internalSecret: secret,
+      runId: "sync-ledger-1",
+      fetchImpl: mock.fetchImpl,
+    })
+    expect(await finalClient.restoreRunDir(finalDir)).toBe(1)
+    expect(readFileSync(join(finalDir, "ledger.jsonl"), "utf8")).toBe(line1 + line2 + line3)
+  })
 })
 
 describe("createContainerApp end-to-end", () => {
