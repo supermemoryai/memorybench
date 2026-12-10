@@ -260,6 +260,28 @@ export class Orchestrator {
       }
 
       protocol?.open(targetQuestionIds, Boolean(options.settings))
+
+      if (benchmarkName === "longmemeval" && phases.includes("answer")) {
+        let restoredDates = 0
+        for (const question of allQuestions) {
+          const savedQuestion = checkpoint.questions[question.questionId]
+          const questionDate = question.metadata?.questionDate
+          if (
+            savedQuestion &&
+            savedQuestion.questionDate == null &&
+            typeof questionDate === "string" &&
+            questionDate
+          ) {
+            savedQuestion.questionDate = questionDate
+            restoredDates++
+          }
+        }
+        if (restoredDates > 0) {
+          logger.info(
+            `Backfilled LongMemEval question dates for ${restoredDates} checkpoint entries`
+          )
+        }
+      }
       this.checkpointManager.updateStatus(checkpoint, "running")
     } else {
       logger.info(
