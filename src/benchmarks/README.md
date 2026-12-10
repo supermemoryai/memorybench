@@ -6,6 +6,7 @@ One folder per benchmark. Every benchmark runs through the same pipeline (`run`,
 |-----------|--------|-------------------------------|----------------------------------------------------------|
 | LoCoMo | `locomo/` | `index.ts` | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
 | LongMemEval | `longmemeval/` | `index.ts` | `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` (LongMemEval-S) |
+| LongMemEval-V2 | [longmemeval-v2/](longmemeval-v2/README.md) | | Official Python harness with Supermemory Cloud retrieval; `bun run longmemeval-v2 --help` |
 | ConvoMem | `convomem/` | `index.ts` | |
 | BEAM | `beam/` | | `index.ts`, `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |
 | ATM-Bench | `atmbench/` | | `index.ts`, `protocol.ts`, `PROTOCOL.md`, `pins.toml`, `configs/` |

@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "longmemeval-v2": "uv run --script src/benchmarks/longmemeval-v2/run.py",
     "start": "bun run src/index.ts",
     "test": "bun test",
     "format": "prettier --write \"src/**/*.ts\" \"ui/**/*.tsx\" \"ui/**/*.ts\"",

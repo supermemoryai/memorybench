@@ -11,6 +11,7 @@ on:
         options:
           - locomo
           - longmemeval
+          - longmemeval-v2-smoke
           - beam
           - atmbench
           - convomem
@@ -66,7 +67,41 @@ permissions:
   contents: read
 
 jobs:
+  longmemeval-v2-smoke:
+    if: inputs.benchmark == 'longmemeval-v2-smoke'
+    name: LongMemEval-V2 (2 web questions, 1 trajectory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check smoke parameters
+        if: inputs.provider != 'supermemory' || (inputs.limit != '' && inputs.limit != '2') || inputs.config != '' || inputs.benchmark_config != '' || inputs.answering_model != '' || inputs.judge_model != '' || inputs.run_id != '' || inputs.force || inputs.preset != 'published'
+        run: |
+          echo "V2 smoke has a fixed scope and models. Use the default dispatch inputs."
+          exit 2
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Run official Python harness
+        env:
+          SUPERMEMORY_API_KEY: ${{ secrets.SUPERMEMORY_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          READER_API_KEY_ENV: OPENAI_API_KEY
+          READER_MODEL: gpt-4.1
+          READER_BASE_URL: https://api.openai.com/v1
+        run: uv run --script src/benchmarks/longmemeval-v2/run.py --smoke --output data/v2-smoke
+      - name: Save smoke metrics
+        uses: actions/upload-artifact@v4
+        with:
+          name: longmemeval-v2-smoke
+          path: |
+            data/v2-smoke/aggregated_metrics.json
+            data/v2-smoke/scope.json
+            data/v2-smoke/prompt_build_summary.json
+          if-no-files-found: error
+
   launch:
+    if: inputs.benchmark != 'longmemeval-v2-smoke'
     name: Launch ${{ inputs.benchmark }} (${{ inputs.provider }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
