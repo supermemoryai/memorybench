@@ -207,9 +207,15 @@ def sessions_of(chat: list, tier: str) -> list[list[list[dict]]]:
     return [batch["turns"] for batch in batches]
 
 
-def session_date(turns: list[list[dict]]) -> date:
-    """A session's date is the `time_anchor` of its first message, the only message of a session that has one."""
-    anchors = [(i, m["time_anchor"]) for i, m in enumerate(m for turn in turns for m in turn) if m.get("time_anchor")]
+def session_date(turns: list[list[dict]]) -> date | None:
+    """A session's date is the `time_anchor` of its first message, the only message of a session that has one.
+
+    Returns None when the dataset explicitly sets `time_anchor: null` on the first message (e.g. 10M-07 session 1).
+    """
+    messages = [m for turn in turns for m in turn]
+    anchors = [(i, m["time_anchor"]) for i, m in enumerate(messages) if m.get("time_anchor")]
+    if not anchors and messages and "time_anchor" in messages[0] and messages[0]["time_anchor"] is None:
+        return None
     if len(anchors) != 1 or anchors[0][0] != 0:
         raise ValueError(f"expected exactly one time_anchor, on the first message of the session; found {anchors[:5]}")
     return parse_time_anchor(anchors[0][1])
@@ -234,7 +240,8 @@ def session_documents(turns: list[list[dict]], header: str, max_bytes: int) -> l
     cut: one that alone passes `max_bytes` becomes a part of its own, and loading fails if it would pass
     Supermemory's documented limit.
     """
-    whole = header + "\n\n" + "\n\n".join(_message_text(m) for turn in turns for m in turn)
+    body = "\n\n".join(_message_text(m) for turn in turns for m in turn)
+    whole = f"{header}\n\n{body}" if header else body
     if _size(whole) <= max_bytes:
         return [whole]
     overhead = _size(header) + PART_LINE_RESERVE
@@ -254,7 +261,8 @@ def session_documents(turns: list[list[dict]], header: str, max_bytes: int) -> l
             used = 0
         parts[-1].append(block)
         used += need
-    return [f"{header}\nPart {i} of {len(parts)} of this session\n\n" + "\n\n".join(p) for i, p in enumerate(parts, 1)]
+    prefix = f"{header}\n" if header else ""
+    return [f"{prefix}Part {i} of {len(parts)} of this session\n\n" + "\n\n".join(p) for i, p in enumerate(parts, 1)]
 
 
 def _plain(value):
@@ -437,11 +445,18 @@ class Beam:
                     day = session_date(turns)
                 except ValueError as exc:
                     raise ValueError(f"BEAM {key} session {number}: {exc}") from exc
-                shown = f"{MONTH_NAMES[day.month - 1]} {day.day}, {day.year}"
-                iso = f"{day.isoformat()}T00:00:00Z"
-                texts = session_documents(turns, f"Session date: {shown}", self.max_doc_bytes)
+                if day is not None:
+                    shown = f"{MONTH_NAMES[day.month - 1]} {day.day}, {day.year}"
+                    iso: str | None = f"{day.isoformat()}T00:00:00Z"
+                    header = f"Session date: {shown}"
+                    base_meta: dict = {"sessionDate": shown, "sessionDateISO": iso, "sessionNumber": number}
+                else:
+                    iso = None
+                    header = ""
+                    base_meta = {"sessionNumber": number}
+                texts = session_documents(turns, header, self.max_doc_bytes)
                 for part, text in enumerate(texts, 1):
-                    meta = {"sessionDate": shown, "sessionDateISO": iso, "sessionNumber": number}
+                    meta = dict(base_meta)
                     doc_id = f"session-{number:03d}"
                     if len(texts) > 1:
                         meta.update({"part": part, "parts": len(texts)})
