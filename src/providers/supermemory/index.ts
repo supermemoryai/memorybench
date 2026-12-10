@@ -12,7 +12,8 @@ import type { UnifiedSession } from "../../types/unified"
 import type { Transport } from "../../protocol/transport"
 import { SupermemoryDocuments } from "./documents"
 import { logger } from "../../utils/logger"
-import { SUPERMEMORY_PROMPTS } from "./prompts"
+import { SUPERMEMORY_PROMPTS, buildSupermemoryAnswerPromptFromText } from "./prompts"
+import { foldHistory, type FoldHistoryInputItem } from "./fold-history"
 
 /**
  * Tunable settings from the public v5 API (https://api.supermemory.ai/reference).
@@ -27,7 +28,8 @@ export interface SupermemorySettings {
   threshold?: number
   rerank?: "none" | "order" | "aggregate"
   rewriteQuery?: boolean
-  include?: { documents?: boolean; related?: boolean }
+  include?: { documents?: boolean; related?: boolean; forgotten?: boolean }
+  foldHistory?: boolean
 }
 
 const SETTING_KEYS: (keyof SupermemorySettings)[] = [
@@ -39,6 +41,7 @@ const SETTING_KEYS: (keyof SupermemorySettings)[] = [
   "rerank",
   "rewriteQuery",
   "include",
+  "foldHistory",
 ]
 
 /** Namespaces allow [a-zA-Z0-9_:-], max 100 chars */
@@ -77,6 +80,21 @@ export class SupermemoryProvider implements Provider {
     )
     if (unknown.length > 0)
       logger.warn(`Unknown Supermemory settings ignored: ${unknown.join(", ")}`)
+    if (this.settings.foldHistory === true) {
+      this.prompts = {
+        ...SUPERMEMORY_PROMPTS,
+        formatContext: (context: unknown[]) =>
+          foldHistory(context as FoldHistoryInputItem[], { limit: this.settings.limit }).text,
+        answerPrompt: (question: string, context: unknown[], questionDate?: string) =>
+          buildSupermemoryAnswerPromptFromText(
+            question,
+            foldHistory(context as FoldHistoryInputItem[], { limit: this.settings.limit }).text,
+            questionDate
+          ),
+      }
+    } else {
+      this.prompts = SUPERMEMORY_PROMPTS
+    }
     logger.info(
       `Initialized Supermemory provider (v5 API, settings: ${Object.keys(this.settings).length ? JSON.stringify(this.settings) : "API defaults"})`
     )
