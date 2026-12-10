@@ -23,6 +23,7 @@ const PYTHON_PROTOCOL_BENCHMARKS = new Set(["beam", "longmemeval"])
 function normalizeBenchmarkName(name: string): string {
   const lower = name.trim().toLowerCase()
   if (lower === "longmemeval_s" || lower === "longmemeval_m") return "longmemeval"
+  if (lower === "longmemeval_v2" || lower === "lme-v2" || lower === "lme_v2") return "longmemeval-v2"
   if (lower === "atm_bench") return "atmbench"
   return lower
 }
@@ -92,6 +93,40 @@ export function inferBeamTierPrefix(req: RunRequest, configPath: string, repoRoo
   return undefined
 }
 
+export function isLongMemEvalV2Request(req: RunRequest, repoRoot: string): boolean {
+  const benchmark = normalizeBenchmarkName(
+    req.benchmark || inferBenchmarkFromConfig(req.config, repoRoot)
+  )
+  return benchmark === "longmemeval-v2"
+}
+
+export function buildLongMemEvalV2CliArgs(req: RunRequest, runDir: string): string[] {
+  const cfg = req.benchmarkConfig ?? {}
+  const domain = typeof cfg.domain === "string" && cfg.domain.trim() ? cfg.domain.trim() : "web"
+  const tier = typeof cfg.tier === "string" && cfg.tier.trim() ? cfg.tier.trim() : "small"
+  const isSmoke = cfg.smoke === true || req.preset === "smoke"
+  const args = [
+    "src/benchmarks/longmemeval-v2/run.py",
+    "--domain",
+    domain,
+    "--tier",
+    tier,
+    "--output",
+    runDir,
+    "--allow-existing",
+  ]
+  if (isSmoke) {
+    args.push("--smoke")
+  } else if (typeof req.limit === "number") {
+    args.push("--limit", String(req.limit))
+  } else {
+    args.push("--all")
+  }
+  if (req.answeringModel) args.push("--answering-model", req.answeringModel)
+  if (req.judge) args.push("--judge", req.judge)
+  return args
+}
+
 export function buildPythonRunCliArgs(req: RunRequest, runsDir: string, repoRoot: string): string[] {
   const configPath = resolvePythonConfigPath(req, repoRoot)
   const args = ["-m", "protocol.cli", "run", "-c", configPath, "-r", req.runId, "--runs-dir", runsDir]
@@ -145,6 +180,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
   const gitSha = options.gitSha ?? process.env.MEMORYBENCH_GIT_SHA ?? "dev"
   const cliEntry = join(repoRoot, "src", "index.ts")
   const pythonBin = options.pythonBin ?? process.env.PROTOCOL_PYTHON ?? "python3"
+  const lmev2PythonBin = options.pythonBin ?? process.env.LMEV2_PYTHON ?? "/opt/lmev2-venv/bin/python"
 
   let activeSecret: string | null = null
   let activeChild: ReturnType<typeof Bun.spawn> | null = null
@@ -356,7 +392,11 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
       }, syncIntervalMs)
 
       let result: SubprocessResult
-      if (usePython) {
+      if (isLongMemEvalV2Request(request, repoRoot)) {
+        const lmev2Args = buildLongMemEvalV2CliArgs(request, runDir)
+        appendLog(`[cloud] running: ${lmev2PythonBin} ${lmev2Args.join(" ")}`, logPath)
+        result = await runSubprocess([lmev2PythonBin, ...lmev2Args], childEnv, logPath, true)
+      } else if (usePython) {
         const pyArgs = buildPythonRunCliArgs(request, runsDir, repoRoot)
         appendLog(`[cloud] running: ${pythonBin} ${pyArgs.join(" ")}`, logPath)
         result = await runPythonSubprocess(pyArgs, childEnv, logPath, true)

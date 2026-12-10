@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: Target deployment stage (prod or staging)
+        description: Target deployment stage (prod, staging, or staging-lmev2)
         type: choice
         required: true
         default: prod
         options:
           - prod
           - staging
+          - staging-lmev2
       benchmark:
         description: Benchmark to run
         type: choice
@@ -19,6 +20,7 @@ on:
         options:
           - locomo
           - longmemeval
+          - longmemeval-v2
           - beam
           - atmbench
           - convomem
@@ -100,11 +102,11 @@ jobs:
           GIT_SHA: ${{ github.sha }}
           TRIGGERED_BY: ${{ github.actor }}
         run: |
-          if [ "${INPUT_STAGE:-prod}" = "staging" ]; then
-            if [ -n "${STAGING_RUNNER_URL:-}" ]; then
+          if [ "${INPUT_STAGE:-prod}" != "prod" ]; then
+            if [ "${INPUT_STAGE}" = "staging" ] && [ -n "${STAGING_RUNNER_URL:-}" ]; then
               RUNNER_URL="$STAGING_RUNNER_URL"
             elif [ -n "${RUNNER_URL:-}" ]; then
-              RUNNER_URL="${RUNNER_URL/memorybench-runner./memorybench-runner-staging.}"
+              RUNNER_URL="${RUNNER_URL/memorybench-runner./memorybench-runner-${INPUT_STAGE}.}"
             fi
           fi
           if [ -z "${RUNNER_URL:-}" ]; then

@@ -20,6 +20,7 @@ on:
         options:
           - prod
           - staging
+          - staging-lmev2
 
 concurrency:
   group: memorybench-cloud-deploy-${{ inputs.stage || 'prod' }}
