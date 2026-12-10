@@ -68,7 +68,7 @@ permissions:
 jobs:
   launch:
     name: Launch ${{ inputs.benchmark }} (${{ inputs.provider }})
-    runs-on: ubuntu-24.04
+    runs-on: peak-ubuntu-24.04-4
     timeout-minutes: 60
     steps:
       - name: Trigger cloud runner
