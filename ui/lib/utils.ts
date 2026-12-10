@@ -79,6 +79,7 @@ export function calculateAccuracy(
   )
   if (evaluated.length === 0) return null
 
-  const correct = evaluated.filter((q: any) => q.phases?.evaluate?.score === 1).length
-  return (correct / evaluated.length) * 100
+  // The mean score: the share correct for 0/1 scores, and right for a rubric's partial scores too
+  const total = evaluated.reduce((sum: number, q: any) => sum + (q.phases?.evaluate?.score || 0), 0)
+  return (total / evaluated.length) * 100
 }

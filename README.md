@@ -68,26 +68,32 @@ GOOGLE_API_KEY=
 |---------|-------------|
 | `run` | Full pipeline: ingest → index → search → answer → evaluate → report |
 | `compare` | Run benchmark across multiple providers simultaneously |
-| `ingest` | Ingest benchmark data into provider |
+| `ingest` | Ingest benchmark data into provider (and wait for indexing) |
 | `search` | Run search phase only |
 | `test` | Test single question |
 | `status` | Check run progress |
 | `list-questions` | Browse benchmark questions |
 | `show-failures` | Debug failed questions |
 | `serve` | Start web UI |
+| `protocol` | Fetch the pinned files for, and verify, report on, audit and compare runs made under a benchmark's own protocol |
+| `dolphinbench` | DolphinBench stages (setup, ingest, evaluate, ...) |
 | `help` | Show help (`help providers`, `help models`, `help benchmarks`) |
 
 ## Options
 
 ```
 -p, --provider         Memory provider (supermemory, mem0, zep)
--b, --benchmark        Benchmark (locomo, longmemeval, convomem)
+-b, --benchmark        Benchmark (locomo, longmemeval, convomem, beam, atmbench)
 -j, --judge            Judge model (gpt-4o, sonnet-4, gemini-2.5-flash, etc.)
 -r, --run-id           Run identifier (auto-generated if omitted)
 -m, --answering-model  Model for answer generation (default: gpt-4o)
 -l, --limit            Limit number of questions
 -q, --question-id      Specific question (for test command)
 --force                Clear checkpoint and restart
+--preset NAME          Run the benchmark under its authors' protocol with named settings
+                       ("published", or a file of src/benchmarks/<benchmark>/configs/)
+-c, --config FILE      Like --preset, for a settings file of your own
+--benchmark-config X   beam, atmbench: the benchmark's own settings as JSON, e.g. '{"tier":"500K"}'
 ```
 
 ## Examples
@@ -110,6 +116,12 @@ bun run src/index.ts run -p zep -b longmemeval -j sonnet-4 -m gemini-2.5-flash
 
 # Compare multiple providers
 bun run src/index.ts compare -p supermemory,mem0,zep -b locomo -s 5
+
+# BEAM with any provider: BEAM's own prompt, judge and scoring
+bun run src/index.ts run -p mem0 -b beam -m sonnet-4.5 -r mem0-beam
+
+# The settings behind a published number (never chosen unless named)
+bun run src/index.ts run -p supermemory -b locomo --preset published
 
 # Test single question
 bun run src/index.ts test -r my-test -q question_42
@@ -174,6 +186,23 @@ Runs persist to `data/runs/{runId}/`:
 - `report.json` - Final report
 
 Re-running same ID resumes. Use `--force` to restart.
+
+## Benchmark protocols and published results
+
+A standard run compares providers under shared prompts and a judge of your choice. The same pipeline also runs a benchmark under its authors' own protocol: their data release, judge prompts and scoring, ported from their files at a pinned commit, with every model request kept in a hash-chained ledger so the run can be rechecked from its files. It is how the results on [supermemory.ai/research](https://supermemory.ai/research) were produced.
+
+- BEAM and ATM-Bench exist only under their protocols and run with any provider: `run -p <provider> -b beam`.
+- LoCoMo and LongMemEval run under theirs when a run names its settings: `--preset published`, `--preset <name>` or `--config <file>`. Without one, `run -p supermemory -b locomo` is the standard run.
+- `--preset published` with `-p supermemory` is the settings file behind the published number, down to each request Supermemory is sent.
+
+A run under a protocol has the same `checkpoint.json`, `results/` and `report.json` as any other, and adds a manifest, a plan, the ledger and a trace per question; the official scores are in `report.json` under `official`.
+
+| Benchmark | Command | Read |
+|-----------|---------|------|
+| LongMemEval-S, LoCoMo, BEAM (100K, 500K, 1M), ATM-Bench | `bun run src/index.ts run -p supermemory -b <longmemeval\|locomo\|beam\|atmbench> --preset published`, then `protocol <verify\|report\|audit> <run id>` | [src/protocol/README.md](src/protocol/README.md) |
+| DolphinBench | `bun run src/index.ts dolphinbench <stage>` | [src/benchmarks/dolphinbench/README.md](src/benchmarks/dolphinbench/README.md) |
+
+Every benchmark lives in [src/benchmarks/](src/benchmarks/README.md), one folder each.
 
 ## Extending
 

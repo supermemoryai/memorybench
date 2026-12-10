@@ -1,0 +1,29 @@
+# Tooling for the Python in this repository: the DolphinBench driver (src/benchmarks/dolphinbench). Nothing here
+# is an installable package.
+
+[tool.ruff]
+target-version = "py311"
+line-length = 130
+extend-exclude = ["data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = [
+    "E501",    # long lines are mostly prompt text and request literals, kept as written
+    "B905",    # zip() without strict=: the paired sequences are built together
+    "RUF012",  # class-level dict/list constants are read-only tables here
+    "SIM105",  # try/except/pass is clearer than contextlib.suppress in the retry paths
+    "SIM108",  # an if/else block reads better than a long conditional expression
+    "SIM114",  # separate branches with the same body keep separate reasons apart
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Imports that follow a sys.path line
+"src/benchmarks/dolphinbench/*" = ["E402"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "mb_agent", "mb_harness", "mb_hermes", "mb_hermes_shim", "mb_judge", "mb_memory", "mb_proxy",
+]
+# DolphinBench's own modules, imported from its pinned checkout
+known-third-party = ["examples", "graders", "harness", "reference"]

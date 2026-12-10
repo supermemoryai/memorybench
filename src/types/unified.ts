@@ -110,8 +110,12 @@ export interface BenchmarkResult {
   timestamp: string
   summary: {
     totalQuestions: number
+    /** Questions scored exactly 1 */
     correctCount: number
+    /** The run's score: the mean question score, or the official headline named by `metric` */
     accuracy: number
+    /** Runs under a benchmark's protocol: the official headline metric that `accuracy` holds */
+    metric?: string
     /** Score without the benchmark's excluded types, comparable to published numbers */
     headline?: {
       excludedTypes: string[]
@@ -136,4 +140,10 @@ export interface BenchmarkResult {
   byQuestionType: Record<string, QuestionTypeStats>
   questionTypeRegistry?: QuestionTypeRegistry
   evaluations: EvaluationResult[]
+  /**
+   * Runs under a benchmark's protocol: the scores as the authors' aggregation computes them over every planned
+   * question, with the run's deviations and the ledger position they were computed at. `summary.accuracy` is
+   * their headline.
+   */
+  official?: Record<string, unknown>
 }

@@ -7,14 +7,16 @@ import { logger } from "../../utils/logger"
 import { ConcurrentExecutor } from "../concurrent"
 import { resolveConcurrency } from "../../types/concurrency"
 import { calculateRetrievalMetrics } from "./retrieval-eval"
+import type { ProtocolContext } from "../protocol"
 
 export async function runEvaluatePhase(
-  judge: Judge,
+  judge: Judge | null,
   benchmark: Benchmark,
   checkpoint: RunCheckpoint,
   checkpointManager: CheckpointManager,
   questionIds?: string[],
-  provider?: Provider
+  provider?: Provider,
+  protocol?: ProtocolContext | null
 ): Promise<void> {
   const questions = benchmark.getQuestions()
   const targetQuestions = questionIds
@@ -25,7 +27,12 @@ export async function runEvaluatePhase(
     const status = checkpointManager.getPhaseStatus(checkpoint, q.questionId, "evaluate")
     const answerStatus = checkpointManager.getPhaseStatus(checkpoint, q.questionId, "answer")
     const hypothesis = checkpoint.questions[q.questionId]?.phases.answer.hypothesis
-    return status !== "completed" && answerStatus === "completed" && hypothesis
+    // Under a protocol an empty answer is judged like any other
+    return (
+      status !== "completed" &&
+      answerStatus === "completed" &&
+      (protocol ? hypothesis !== undefined : hypothesis)
+    )
   })
 
   if (pendingQuestions.length === 0) {
@@ -36,7 +43,7 @@ export async function runEvaluatePhase(
   const concurrency = resolveConcurrency("evaluate", checkpoint.concurrency, provider?.concurrency)
 
   logger.info(
-    `Evaluating ${pendingQuestions.length} questions with ${judge.name} (concurrency: ${concurrency})...`
+    `Evaluating ${pendingQuestions.length} questions with ${judge?.name ?? "the benchmark's own judge"} (concurrency: ${concurrency})...`
   )
 
   await ConcurrentExecutor.execute(
@@ -48,12 +55,25 @@ export async function runEvaluatePhase(
       const hypothesis = checkpoint.questions[question.questionId].phases.answer.hypothesis!
 
       const startTime = Date.now()
-      checkpointManager.updatePhase(checkpoint, question.questionId, "evaluate", {
-        status: "in_progress",
-        startedAt: new Date().toISOString(),
-      })
+      checkpointManager.beginPhase(checkpoint, question.questionId, "evaluate")
 
       try {
+        if (protocol || !judge) {
+          // The authors' judge and metric; its calls go into the question's trace
+          const judged = await protocol!.judge(question.questionId)
+          const label = judged.score === 1 ? "correct" : "incorrect"
+          checkpointManager.updatePhase(checkpoint, question.questionId, "evaluate", {
+            status: "completed",
+            score: judged.score,
+            label,
+            explanation: typeof judged.label === "string" ? judged.label : "",
+            completedAt: new Date().toISOString(),
+            durationMs: judged.durationMs,
+          })
+          logger.progress(index + 1, total, `Evaluated ${question.questionId}: ${judged.score}`)
+          return { questionId: question.questionId, durationMs: judged.durationMs, label }
+        }
+
         const searchResults = checkpoint.questions[question.questionId].phases.search.results || []
 
         const [result, retrievalMetrics] = await Promise.all([

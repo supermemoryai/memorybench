@@ -25,6 +25,8 @@ export interface IngestPhaseCheckpoint {
   status: PhaseStatus
   completedSessions: string[]
   ingestResult?: IngestResult
+  /** Runs under a protocol: the container's record of what was posted (the run's ingest/<container>.json) */
+  recordFile?: string
   startedAt?: string
   completedAt?: string
   durationMs?: number
@@ -90,6 +92,8 @@ export interface QuestionCheckpoint {
   questionType: string
   questionDate?: string
   sessions?: SessionMetadata[]
+  /** Runs under a protocol: how often the question's search or answer was started again after an interruption */
+  restarts?: number
   phases: {
     ingest: IngestPhaseCheckpoint
     indexing: IndexingPhaseCheckpoint
@@ -125,6 +129,11 @@ export interface RunCheckpoint {
   sampling?: SamplingConfig
   targetQuestionIds?: string[]
   concurrency?: ConcurrencyConfig
+  /**
+   * Runs under a benchmark's protocol, once every planned question is judged: the headline of the authors' own
+   * aggregation, which is the run's score wherever one number is shown
+   */
+  official?: { metric: string; value: number }
   /** Provider settings for this run (e.g. search limit, threshold), applied on every resume */
   providerConfig?: Record<string, unknown>
   questions: Record<string, QuestionCheckpoint>

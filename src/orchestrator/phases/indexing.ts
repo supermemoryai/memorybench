@@ -4,6 +4,7 @@ import { CheckpointManager } from "../checkpoint"
 import { logger } from "../../utils/logger"
 import { ConcurrentExecutor } from "../concurrent"
 import { resolveConcurrency } from "../../types/concurrency"
+import type { ProtocolContext } from "../protocol"
 
 function getEpisodeCount(question: QuestionCheckpoint): number {
   const ingestResult = question.phases.ingest.ingestResult
@@ -89,7 +90,8 @@ export async function runIndexingPhase(
   provider: Provider,
   checkpoint: RunCheckpoint,
   checkpointManager: CheckpointManager,
-  questionIds?: string[]
+  questionIds?: string[],
+  protocol?: ProtocolContext | null
 ): Promise<void> {
   const allQuestions = Object.values(checkpoint.questions)
   const targetQuestions = questionIds
@@ -128,6 +130,11 @@ export async function runIndexingPhase(
     logger.info("All pending questions reuse already-indexed containers")
     return
   }
+  // In the plan's order: a checkpoint lists questions whose id is all digits first
+  if (protocol) {
+    const position = (q: QuestionCheckpoint) => protocol.unitPosition(q.questionId)
+    leads.sort((a, b) => position(a) - position(b))
+  }
 
   const concurrency = resolveConcurrency("indexing", checkpoint.concurrency, provider.concurrency)
 
@@ -149,7 +156,7 @@ export async function runIndexingPhase(
       const ingestResult = question.phases.ingest.ingestResult
       const episodeCount = getEpisodeCount(question)
 
-      if (!ingestResult || episodeCount === 0) {
+      if (!protocol && (!ingestResult || episodeCount === 0)) {
         checkpointManager.updatePhase(checkpoint, question.questionId, "indexing", {
           status: "completed",
           completedIds: [],
@@ -180,7 +187,7 @@ export async function runIndexingPhase(
           total: episodeCount,
         }
 
-        await provider.awaitIndexing(ingestResult, question.containerTag, (progress) => {
+        const onProgress = (progress: IndexingProgress) => {
           lastProgress = progress
           tracker.update(question.questionId, progress)
 
@@ -189,7 +196,11 @@ export async function runIndexingPhase(
             completedIds: progress.completedIds,
             failedIds: progress.failedIds,
           })
-        })
+        }
+        // Under a protocol the container's documents are waited for from the run's own record of them
+        if (protocol)
+          await protocol.awaitReady(protocol.loaded.question(question.questionId).unit, onProgress)
+        else await provider.awaitIndexing(ingestResult!, question.containerTag, onProgress)
 
         const durationMs = Date.now() - startTime
         checkpointManager.updatePhase(checkpoint, question.questionId, "indexing", {

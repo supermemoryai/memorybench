@@ -28,6 +28,27 @@ function run(snapshot: string, ...args: string[]) {
 }
 const dataset = "data/benchmarks/convomem/convomem_data.json"
 
+test("protocol setup failures discard a new run and preserve a forced restart", () => {
+  const files = join(dir, "data/runs/protocol")
+  const args = ["run", "-r", "protocol", "-p", "rag", "-b", "beam"]
+  const invalidTier = ["--benchmark-config", JSON.stringify({ tier: "invalid" })]
+  const first = run("healthy", ...args, ...invalidTier)
+  expect(first.status).toBe(1)
+  expect(first.stderr).toContain("tier must be one of")
+  expect(existsSync(files)).toBe(false)
+
+  mkdirSync(files, { recursive: true })
+  const checkpoint = JSON.stringify({ provider: "rag", benchmark: "beam", status: "completed" })
+  const manifest = JSON.stringify({ config: { benchmark: { tier: "100K" } } })
+  writeFileSync(join(files, "checkpoint.json"), checkpoint)
+  writeFileSync(join(files, "manifest.json"), manifest)
+  const restart = run("healthy", ...args, "--force", ...invalidTier)
+  expect(restart.status).toBe(1)
+  expect(restart.stderr).toContain("tier must be one of")
+  expect(readFileSync(join(files, "checkpoint.json"), "utf8")).toBe(checkpoint)
+  expect(readFileSync(join(files, "manifest.json"), "utf8")).toBe(manifest)
+}, 125000)
+
 test("a successful forced restart applies the new selection after validating the dataset", () => {
   const { args } = savedRunWithBrokenCache()
   rmSync(join(dir, dataset))

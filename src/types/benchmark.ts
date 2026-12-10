@@ -1,4 +1,5 @@
 import type { UnifiedQuestion, UnifiedSession, QuestionTypeRegistry } from "./unified"
+import type { BenchmarkProtocol, LoadedProtocol, ProtocolSelection } from "./protocol"
 
 export interface BenchmarkJudgeInput {
   question: UnifiedQuestion
@@ -7,6 +8,10 @@ export interface BenchmarkJudgeInput {
 
 export interface BenchmarkConfig {
   dataPath?: string
+  /** Opt-in: load the benchmark as its authors' protocol defines it; the standard methods then serve that form */
+  protocol?: ProtocolSelection
+  /** [benchmark] settings when a benchmark that exists only under its protocol is loaded without a settings file */
+  benchmarkSettings?: Record<string, unknown>
 }
 
 export interface QuestionFilter {
@@ -33,6 +38,17 @@ export interface Benchmark {
   buildAnswerPrompt?(question: UnifiedQuestion, context: string): string
   /** Standard judge prompt for this benchmark; takes priority over provider and default judge prompts */
   buildJudgePrompt?(input: BenchmarkJudgeInput): string
+  /**
+   * Opt-in: this benchmark under its authors' own protocol (official data release, reader prompt, judge, scoring
+   * and aggregation). `settings` is the [benchmark] table of a run's settings.
+   */
+  protocol?(settings: Record<string, unknown>): BenchmarkProtocol
+  /**
+   * The protocol form `load` was asked for. While it is set, the orchestrator asks the protocol's hooks for the
+   * reader request, the judgement and the scores instead of using its default prompts and judge. A benchmark
+   * that exists only under its protocol always sets it.
+   */
+  loaded?: LoadedProtocol | null
 }
 
-export type BenchmarkName = "locomo" | "longmemeval" | "convomem"
+export type BenchmarkName = "locomo" | "longmemeval" | "convomem" | "beam" | "atmbench"

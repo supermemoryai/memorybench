@@ -1,0 +1,60 @@
+# LoCoMo, community LLM-judge protocol (Mem0 2025 judge), categories 1-4, 1,540 questions.
+# This is the reported LoCoMo metric. It is not the authors' token F1.
+# Protocol: ../PROTOCOL.md
+
+[run]
+benchmark = "locomo"
+namespace_prefix = "smevals"
+# id is given on the command line with -r; namespaces are named <prefix>-<benchmark>-<run id>-<unit>
+dev_unit_keys = ["conv-26"]
+# [run.subset]                           # dev or smoke runs only; marks the run as PARTIAL in every output
+# max_units = 1
+
+[benchmark]
+protocol = "llm_judge_mem0"
+judge_runs = 1                           # Mem0's paper reports mean and sd over 10
+
+[supermemory]
+base_url = "https://api.supermemory.ai"
+api_key_env = "SUPERMEMORY_API_KEY"     # the key is read from the environment and never written to disk
+rpm = 400                                # stays under the documented 500 requests/minute default
+
+[ingest]
+concurrency = 8                          # namespaces in parallel; always one request at a time within a namespace
+poll_seconds = 60
+timeout_minutes = 1440
+# [ingest.body]
+# dreaming = "instant"                   # documented alternative to the default "dynamic"
+
+# Search parameters: documented fields of POST /ns/{namespace}/search only. Identical for every question.
+# These are starting values; they are chosen on the dev subset and then frozen.
+[search]
+searchMode = "hybrid"
+limit = 30
+
+[context]
+order = "rank"
+
+# The answering model. All four benchmarks leave it free. A run refuses to start
+# until `rationale` says why this model was chosen.
+[reader]
+provider = "SET-ME"                      # "openai" or "anthropic" (see [providers])
+model = "SET-ME"
+rationale = ""
+# For Claude models: sampling parameters are rejected, and thinking shares the output budget.
+# drop_params = ["temperature", "max_tokens"]
+# params = { max_tokens = 16000 }
+
+# The judge provider must serve the benchmark's official judge model.
+[judge]
+provider = "openai"
+concurrency = 8
+
+[providers.openai]
+type = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+
+[providers.anthropic]
+type = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"

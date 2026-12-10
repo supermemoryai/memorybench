@@ -1,0 +1,22 @@
+# Every upstream file the LongMemEval-S adapter depends on: where it comes from, the exact commit, and the sha256 it must
+# have. `protocol fetch` downloads them into data/protocol/cache/ and refuses any file whose hash differs. The dataset
+# is not copied into this repository; the judge prompts and aggregation of the official scripts are ported in
+# protocol.ts and protocol-prompts.ts. Datasets and official scripts keep their own licenses.
+
+[sources.longmemeval_code]
+repo = "https://github.com/xiaowu0162/LongMemEval"
+commit = "9e0b455f4ef0e2ab8f2e582289761153549043fc"
+license = "MIT"
+url_template = "https://raw.githubusercontent.com/xiaowu0162/LongMemEval/{commit}/{path}"
+[sources.longmemeval_code.files]
+"src/evaluation/evaluate_qa.py" = "ecce9c4c79dc89d99534ac17b383a5cbb5b9f0c69ee98adaf0684742e3d95251"
+"src/evaluation/print_qa_metrics.py" = "e9283933a0cefb7a0ded7365e436ae3d1be5aac41853325e6155d83bf07607f0"
+"src/generation/run_generation.py" = "4f1eb3c69d7ad40f04065b9c0bc86f6582441018fc6ff751d162d66c95baf672"
+
+[sources.longmemeval_data]
+repo = "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned"
+commit = "98d7416c24c778c2fee6e6f3006e7a073259d48f"
+license = "MIT"
+url_template = "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/{commit}/{path}"
+[sources.longmemeval_data.files]
+"longmemeval_s_cleaned.json" = "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
