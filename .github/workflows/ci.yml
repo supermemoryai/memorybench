@@ -40,6 +40,19 @@ jobs:
       - name: Run root tests
         run: bun test
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python protocol dependencies
+        run: python -m pip install -r src/protocol/requirements.txt pandas openpyxl pytest
+
+      - name: Run Python protocol tests
+        env:
+          PYTHONPATH: src
+        run: python -m pytest tests/test_core.py tests/test_beam.py tests/test_longmemeval.py
+
       - name: Install cloud dependencies
         working-directory: cloud
         run: bun install --frozen-lockfile
@@ -65,6 +78,7 @@ jobs:
 
       - name: Smoke-test container entrypoint
         run: |
+          docker run --rm memorybench-ci:test /opt/protocol-venv/bin/python -m protocol.cli --help >/dev/null
           CID="$(docker run -d -p 18080:8080 memorybench-ci:test)"
           trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 20); do

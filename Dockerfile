@@ -4,12 +4,19 @@ ARG GIT_SHA=dev
 ENV MEMORYBENCH_GIT_SHA=${GIT_SHA}
 ENV NODE_ENV=production
 ENV PORT=8080
+ENV PROTOCOL_PYTHON=/opt/protocol-venv/bin/python
+ENV PYTHONPATH=/app/src
+ENV PYTHONUNBUFFERED=1
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates curl && \
+    apt-get install -y --no-install-recommends ca-certificates curl python3 python3-venv python3-pip && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
+COPY src/protocol/requirements.txt ./src/protocol/requirements.txt
+RUN python3 -m venv /opt/protocol-venv && \
+    /opt/protocol-venv/bin/pip install --no-cache-dir -r src/protocol/requirements.txt pandas openpyxl
 
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production
