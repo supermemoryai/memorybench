@@ -12,13 +12,13 @@ const MAX_LOG_TAIL_LINES = 200
 const DEFAULT_SYNC_INTERVAL_MS = 30_000
 
 const BENCHMARK_PIN_SOURCES: Record<string, string[]> = {
-  locomo: ["locomo", "mem0_locomo_judge", "mem0_locomo_support"],
+  locomo: ["locomo", "locomo_driver", "mem0_locomo_judge", "mem0_locomo_support"],
   longmemeval: ["longmemeval_code", "longmemeval_data"],
   beam: ["beam_code", "beam_chats"],
   atmbench: ["atm_code", "atm_data"],
 }
 
-const PYTHON_PROTOCOL_BENCHMARKS = new Set(["beam", "longmemeval"])
+const PYTHON_PROTOCOL_BENCHMARKS = new Set(["beam", "longmemeval", "locomo", "atmbench"])
 
 function normalizeBenchmarkName(name: string): string {
   const lower = name.trim().toLowerCase()
@@ -61,22 +61,39 @@ export function shouldUsePythonProtocolRunner(req: RunRequest, repoRoot: string)
 
 export function resolvePythonConfigPath(req: RunRequest, repoRoot: string): string {
   if (req.config) return req.config
-  const benchmark = normalizeBenchmarkName(req.benchmark)
+  const benchmark = normalizeBenchmarkName(
+    req.benchmark || inferBenchmarkFromConfig(req.config, repoRoot)
+  )
   if (benchmark === "longmemeval") {
     const preset = !req.preset || req.preset === "published" ? "lme" : req.preset
     return `src/benchmarks/longmemeval/configs/${preset}.toml`
+  }
+  if (benchmark === "locomo") {
+    const preset = !req.preset || req.preset === "published" ? "locomo" : req.preset
+    return `src/benchmarks/locomo/configs/${preset}.toml`
+  }
+  if (benchmark === "atmbench") {
+    const preset = !req.preset || req.preset === "published" ? "atm" : req.preset
+    return `src/benchmarks/atmbench/configs/${preset}.toml`
   }
   if (benchmark === "beam") {
     if (req.preset && req.preset !== "published") {
       return `src/benchmarks/beam/configs/${req.preset}.toml`
     }
-    const tier = typeof req.benchmarkConfig?.tier === "string" ? req.benchmarkConfig.tier.toLowerCase() : "100k"
+    const tier =
+      typeof req.benchmarkConfig?.tier === "string"
+        ? req.benchmarkConfig.tier.toLowerCase()
+        : "100k"
     return `src/benchmarks/beam/configs/beam${tier}.toml`
   }
   throw new Error(`No Python protocol config mapping for benchmark '${req.benchmark}'`)
 }
 
-export function inferBeamTierPrefix(req: RunRequest, configPath: string, repoRoot: string): string | undefined {
+export function inferBeamTierPrefix(
+  req: RunRequest,
+  configPath: string,
+  repoRoot: string
+): string | undefined {
   if (typeof req.benchmarkConfig?.tier === "string" && req.benchmarkConfig.tier.trim()) {
     return `chats/${req.benchmarkConfig.tier.trim()}/`
   }
@@ -124,37 +141,36 @@ export function buildLongMemEvalV2CliArgs(req: RunRequest, runDir: string): stri
   }
   if (req.answeringModel) args.push("--answering-model", req.answeringModel)
   if (req.judge) args.push("--judge", req.judge)
+  if (typeof cfg.questionTypes === "string" && cfg.questionTypes.trim()) {
+    args.push("--question-types", cfg.questionTypes.trim())
+  }
+  if (typeof cfg.searchLimit === "number") args.push("--search-limit", String(cfg.searchLimit))
+  if (cfg.includeRelated === true) args.push("--include-related")
+  if (typeof cfg.pollInterval === "number") args.push("--poll-interval", String(cfg.pollInterval))
   return args
 }
 
-export function buildPythonRunCliArgs(req: RunRequest, runsDir: string, repoRoot: string): string[] {
+export function buildPythonRunCliArgs(
+  req: RunRequest,
+  runsDir: string,
+  repoRoot: string
+): string[] {
   const configPath = resolvePythonConfigPath(req, repoRoot)
-  const args = ["-m", "protocol.cli", "run", "-c", configPath, "-r", req.runId, "--runs-dir", runsDir]
+  const args = [
+    "-m",
+    "protocol.cli",
+    "run",
+    "-c",
+    configPath,
+    "-r",
+    req.runId,
+    "--runs-dir",
+    runsDir,
+  ]
   if (typeof req.limit === "number") args.push("--limit", String(req.limit))
   if (req.benchmarkConfig) args.push("--benchmark-config", JSON.stringify(req.benchmarkConfig))
   if (req.answeringModel) args.push("--answering-model", req.answeringModel)
   if (req.judge) args.push("--judge", req.judge)
-  return args
-}
-
-export function buildRunCliArgs(req: RunRequest, runsDir: string): string[] {
-  const args = ["run", "--runs-dir", runsDir, "-r", req.runId]
-  if (req.provider) args.push("-p", req.provider)
-  if (req.config) {
-    args.push("-c", req.config)
-  } else {
-    args.push("-b", req.benchmark)
-    if (req.preset) args.push("--preset", req.preset)
-  }
-  if (req.judge) args.push("-j", req.judge)
-  if (req.answeringModel) args.push("-m", req.answeringModel)
-  if (typeof req.limit === "number") args.push("-l", String(req.limit))
-  if (typeof req.sample === "number") args.push("--sample", String(req.sample))
-  if (req.sampleType) args.push("--sample-type", req.sampleType)
-  if (req.benchmarkConfig) args.push("--benchmark-config", JSON.stringify(req.benchmarkConfig))
-  if (req.providerConfig) args.push("--provider-config", JSON.stringify(req.providerConfig))
-  if (req.fromPhase) args.push("--from-phase", req.fromPhase)
-  if (req.force) args.push("--force")
   return args
 }
 
@@ -178,9 +194,9 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
   const runsDir = resolve(options.runsDir ?? join(repoRoot, "data", "runs"))
   const syncIntervalMs = options.syncIntervalMs ?? DEFAULT_SYNC_INTERVAL_MS
   const gitSha = options.gitSha ?? process.env.MEMORYBENCH_GIT_SHA ?? "dev"
-  const cliEntry = join(repoRoot, "src", "index.ts")
   const pythonBin = options.pythonBin ?? process.env.PROTOCOL_PYTHON ?? "python3"
-  const lmev2PythonBin = options.pythonBin ?? process.env.LMEV2_PYTHON ?? "/opt/lmev2-venv/bin/python"
+  const lmev2PythonBin =
+    options.pythonBin ?? process.env.LMEV2_PYTHON ?? "/opt/lmev2-venv/bin/python"
 
   let activeSecret: string | null = null
   let activeChild: ReturnType<typeof Bun.spawn> | null = null
@@ -254,15 +270,6 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
     return { exitCode, output: chunks.join("") }
   }
 
-  function runCliSubprocess(
-    cliArgs: string[],
-    env: Record<string, string | undefined>,
-    logPath?: string,
-    trackActive = false
-  ): Promise<SubprocessResult> {
-    return runSubprocess(["bun", "run", cliEntry, ...cliArgs], env, logPath, trackActive)
-  }
-
   function runPythonSubprocess(
     pyArgs: string[],
     env: Record<string, string | undefined>,
@@ -282,7 +289,11 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
       try {
         if (!existsSync(activeRunDir!) && progress!.logTail.length > 0) {
           mkdirSync(activeRunDir!, { recursive: true })
-          writeFileSync(join(activeRunDir!, "runner.log"), `${progress!.logTail.join("\n")}\n`, "utf8")
+          writeFileSync(
+            join(activeRunDir!, "runner.log"),
+            `${progress!.logTail.join("\n")}\n`,
+            "utf8"
+          )
         }
         const uploaded = await activeSync!.syncRunDir(activeRunDir!)
         progress!.syncedFiles += uploaded
@@ -337,6 +348,12 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
     }
 
     try {
+      if (request.provider && request.provider !== "supermemory") {
+        throw new Error(
+          `Unsupported provider '${request.provider}'. Only 'supermemory' is currently supported.`
+        )
+      }
+
       if (!request.force) {
         const restored = await sync.restoreRunDir(runDir)
         appendLog(`[cloud] restored ${restored} file(s) from R2`, logPath)
@@ -345,7 +362,14 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
       const resolvedBenchmark = normalizeBenchmarkName(
         request.benchmark || inferBenchmarkFromConfig(request.config, repoRoot)
       )
+      const isLmeV2 = isLongMemEvalV2Request(request, repoRoot)
       const usePython = shouldUsePythonProtocolRunner(request, repoRoot)
+      if (!isLmeV2 && !usePython) {
+        throw new Error(
+          `Unsupported benchmark '${request.benchmark || request.config || ""}'. Supported: beam, longmemeval, longmemeval-v2, locomo, atmbench.`
+        )
+      }
+
       const pythonConfigPath = usePython ? resolvePythonConfigPath(request, repoRoot) : ""
       const pinSources = options.skipDatasetFetch ? [] : sourcesForBenchmark(resolvedBenchmark)
       if (pinSources.length > 0) {
@@ -362,14 +386,19 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
             `[cloud] ensuring pinned dataset source '${source}'${prefix ? ` (prefix ${prefix})` : ""}`,
             logPath
           )
-          const fetched = usePython
-            ? await runPythonSubprocess(
-                ["-m", "protocol.cli", "fetch", "--source", source, ...(prefix ? ["--prefix", prefix] : [])],
-                childEnv,
-                logPath,
-                true
-              )
-            : await runCliSubprocess(["protocol", "fetch", "--source", source], childEnv, logPath, true)
+          const fetched = await runPythonSubprocess(
+            [
+              "-m",
+              "protocol.cli",
+              "fetch",
+              "--source",
+              source,
+              ...(prefix ? ["--prefix", prefix] : []),
+            ],
+            childEnv,
+            logPath,
+            true
+          )
           if (fetched.exitCode !== 0) {
             throw new Error(`protocol fetch failed for '${source}' (exit ${fetched.exitCode})`)
           }
@@ -392,18 +421,14 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
       }, syncIntervalMs)
 
       let result: SubprocessResult
-      if (isLongMemEvalV2Request(request, repoRoot)) {
+      if (isLmeV2) {
         const lmev2Args = buildLongMemEvalV2CliArgs(request, runDir)
         appendLog(`[cloud] running: ${lmev2PythonBin} ${lmev2Args.join(" ")}`, logPath)
         result = await runSubprocess([lmev2PythonBin, ...lmev2Args], childEnv, logPath, true)
-      } else if (usePython) {
+      } else {
         const pyArgs = buildPythonRunCliArgs(request, runsDir, repoRoot)
         appendLog(`[cloud] running: ${pythonBin} ${pyArgs.join(" ")}`, logPath)
         result = await runPythonSubprocess(pyArgs, childEnv, logPath, true)
-      } else {
-        const runArgs = buildRunCliArgs(request, runsDir)
-        appendLog(`[cloud] running: bun run src/index.ts ${runArgs.join(" ")}`, logPath)
-        result = await runCliSubprocess(runArgs, childEnv, logPath, true)
       }
       progress.exitCode = result.exitCode
 
@@ -429,6 +454,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
 
       const reportJsonPath = join(runDir, "report.json")
       const scoresJsonPath = join(runDir, "scores.json")
+      const lmev2MetricsPath = join(runDir, "aggregated_metrics.json")
       if (existsSync(reportJsonPath)) {
         try {
           const parsed = JSON.parse(readFileSync(reportJsonPath, "utf8")) as {
@@ -447,6 +473,16 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         } catch {
           // Leave summary unset if scores.json is partial.
         }
+      } else if (existsSync(lmev2MetricsPath)) {
+        try {
+          const parsed = JSON.parse(readFileSync(lmev2MetricsPath, "utf8")) as Record<
+            string,
+            unknown
+          >
+          progress.summary = parsed
+        } catch {
+          // Leave summary unset if aggregated_metrics.json is partial.
+        }
       }
 
       if (existsSync(join(runDir, "manifest.json"))) {
@@ -454,13 +490,21 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         progress.updatedAt = new Date().toISOString()
         await sync.uploadStatus(progress)
 
-        const verifyRes = usePython
-          ? await runPythonSubprocess(["-m", "protocol.cli", "verify", runDir], childEnv, logPath)
-          : await runCliSubprocess(["protocol", "verify", runDir], childEnv, logPath)
-        const auditRes = await runCliSubprocess(["protocol", "audit", runDir], childEnv, logPath)
-        const reportRes = usePython
-          ? await runPythonSubprocess(["-m", "protocol.cli", "report", runDir], childEnv, logPath)
-          : await runCliSubprocess(["protocol", "report", runDir], childEnv, logPath)
+        const verifyRes = await runPythonSubprocess(
+          ["-m", "protocol.cli", "verify", runDir],
+          childEnv,
+          logPath
+        )
+        const auditRes = await runPythonSubprocess(
+          ["-m", "protocol.cli", "audit", runDir],
+          childEnv,
+          logPath
+        )
+        const reportRes = await runPythonSubprocess(
+          ["-m", "protocol.cli", "report", runDir],
+          childEnv,
+          logPath
+        )
 
         const verification: VerificationSummary = {
           verifyOk: verifyRes.exitCode === 0,

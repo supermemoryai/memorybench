@@ -4,26 +4,24 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: Target deployment stage (prod, staging, or staging-lmev2)
+        description: Target deployment stage (prod or staging)
         type: choice
         required: true
         default: prod
         options:
           - prod
           - staging
-          - staging-lmev2
       benchmark:
         description: Benchmark to run
         type: choice
         required: true
-        default: locomo
+        default: beam
         options:
-          - locomo
+          - beam
           - longmemeval
           - longmemeval-v2
-          - beam
+          - locomo
           - atmbench
-          - convomem
       provider:
         description: Memory provider
         type: choice
@@ -31,12 +29,8 @@ on:
         default: supermemory
         options:
           - supermemory
-          - filesystem
-          - rag
-          - mem0
-          - zep
       preset:
-        description: Published preset or config name (e.g. published, beam100k, beam500k, beam1m, beam10m; empty for non-preset)
+        description: Published preset or config name (e.g. published, beam100k, beam500k, beam1m, beam10m, smoke)
         type: string
         default: published
       config:
@@ -52,7 +46,7 @@ on:
         type: string
         default: ""
       answering_model:
-        description: Optional answering model override (e.g. sonnet-4.5, gpt-4o)
+        description: Optional answering model override (e.g. claude-sonnet-4-5, gpt-4.1)
         type: string
         default: ""
       judge_model:
@@ -60,7 +54,7 @@ on:
         type: string
         default: ""
       benchmark_config:
-        description: Optional JSON for --benchmark-config (e.g. {"tier":"500K"})
+        description: Optional JSON for benchmark options (e.g. {"tier":"500K"} or {"domain":"web","tier":"small"})
         type: string
         default: ""
       force:

@@ -1,56 +1,165 @@
-# MemoryBench Cloud Runner (Alchemy + Cloudflare Containers + R2)
+# MemoryBench Cloud Runner
 
-Reproducible cloud execution for long-running benchmarks (LongMemEval-S, LoCoMo, BEAM 100K/500K/1M, ATM-Bench) without relying on a laptop or personal Cloudflare dashboard access.
+Run long benchmarks (**BEAM 100K/500K/1M/10M**, **LongMemEval-S**, **LongMemEval-V2**, **LoCoMo**, **ATM-Bench**) on Cloudflare Containers with automatic R2 checkpoints, verification, and HTML reports — no laptop or personal Cloudflare login required.
 
-## Architecture
+```text
+GitHub Actions (workflow_dispatch) or curl
+        │  POST /runs  (Bearer RUNNER_AUTH_TOKEN)
+        ▼
+Cloudflare Worker  (memorybench-runner)
+        │  1 Durable Object + 1 Container per runId
+        ▼
+Cloudflare Container  (standard-2: 1 vCPU, 6 GiB RAM, 12 GB disk)
+   1. Restore data/runs/<runId>/ from R2 (unless force=true)
+   2. Fetch SHA-256-pinned datasets (tier-scoped for BEAM)
+   3. Execute Python runner; sync changed files & chunked ledger.jsonl to R2 every 30s
+   4. Run Python protocol verify, audit, and report
+        │
+        ▼
+Cloudflare R2  (memorybench-runs / runs/<runId>/)
+```
 
-1. **Pinned container image** ([Dockerfile](../Dockerfile)): `oven/bun:1.3.14-slim`, frozen `bun.lock`, non-root `bun` user, git SHA stamped into `MEMORYBENCH_GIT_SHA`.
-2. **One Cloudflare Container per `runId`** (`cloud/src/worker.ts`):
-   - `MemoryBenchContainer` extends `@cloudflare/containers` `Container` and binds one isolated Durable Object + container instance per run ID.
-   - Prevents idle sleep while active (`onActivityExpired` renews timeout during multi-hour runs; sleeps to idle once finished).
-   - Scheduled `heartbeat` every 60s keeps the run alive and automatically resumes from the latest R2 checkpoint if the container is recycled (up to `maxRetries = 5`).
-3. **Resumable R2 persistence** (`cloud/container/r2-sync.ts`, `cloud/container/server.ts`):
-   - Restores `data/runs/<runId>/` from R2 on startup, fetches SHA-256-pinned datasets via `protocol fetch --source ...`, syncs checkpoints / `ledger.jsonl` / `manifest.json` / `runner.log` to R2 every 30s and on `SIGTERM`.
-   - Automatically runs `protocol verify`, `protocol audit`, and `protocol report` when a protocol run finishes, then uploads `verification.json` and the static HTML `report/` to R2.
-4. **Alchemy + GitHub Actions** (`cloud/alchemy.run.ts`, `.github/workflows/cloud-deploy.yml`, `.github/workflows/benchmark-run.yml`):
-   - Deploys the Worker, Container application, and retained R2 bucket (`memorybench-runs`) from GitHub Actions — no individual Cloudflare account access required.
+---
 
-## One-time GitHub repo configuration
+## 1. Start a Run
 
-Add these **Secrets** in `supermemoryai/memorybench` (`Settings → Secrets and variables → Actions`):
+### Option A: GitHub Actions UI
 
-- `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account ID (used by Alchemy deploy)
-- `CLOUDFLARE_API_TOKEN` — Cloudflare API token with Workers, Containers, and R2 edit permissions
-- `RUNNER_AUTH_TOKEN` — Bearer token used to call `/runs` and `/reports`
-- Benchmark provider / LLM keys as needed: `SUPERMEMORY_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `MEM0_API_KEY`, `ZEP_API_KEY`, `OPENROUTER_API_KEY`
+1. Go to **Actions → Run Cloud Benchmark → Run workflow**.
+2. Choose `stage` (`prod` or `staging`), `benchmark`, `provider` (`supermemory`), and `preset` (or `config`).
+3. Leave `wait` as `false` for anything longer than ~45 minutes (the Actions job times out at 60 minutes, while the container keeps running on Cloudflare).
+4. Open the workflow summary to grab the generated `run_id` and status/logs/report URLs.
 
-Add these **Variables** (`Settings → Secrets and variables → Actions → Variables`):
-
-- `MEMORYBENCH_RUNNER_URL` — Deployed Worker URL printed by `Cloud Runner Deploy` (e.g. `https://memorybench-runner.<subdomain>.workers.dev`)
-- Optional overrides: `MEMORYBENCH_DOMAIN`, `MEMORYBENCH_R2_BUCKET` (default `memorybench-runs`), `MEMORYBENCH_CONTAINER_INSTANCE_TYPE` (default `standard-2` in prod), `MEMORYBENCH_MAX_INSTANCES` (default `10`), `PUBLIC_REPORTS` (`false` by default)
-
-## Running benchmarks
-
-From the GitHub Actions UI (**Run Cloud Benchmark**) or CLI:
+### Option B: GitHub CLI
 
 ```bash
+# BEAM (pass one tier per run: beam100k, beam500k, beam1m, or beam10m)
 gh workflow run benchmark-run.yml \
+  -f stage=prod \
+  -f benchmark=beam \
+  -f provider=supermemory \
+  -f preset=beam100k \
+  -f run_id=beam100k-sm-1
+
+# LongMemEval-S
+gh workflow run benchmark-run.yml \
+  -f stage=prod \
+  -f benchmark=longmemeval \
+  -f provider=supermemory \
+  -f preset=published \
+  -f run_id=longmemeval-sm-1
+
+# LongMemEval-V2 (2-question smoke test)
+gh workflow run benchmark-run.yml \
+  -f stage=prod \
+  -f benchmark=longmemeval-v2 \
+  -f provider=supermemory \
+  -f preset=smoke \
+  -f answering_model=gpt-4.1 \
+  -f judge_model=gpt-5.2 \
+  -f benchmark_config='{"domain":"web","tier":"small"}' \
+  -f wait=true \
+  -f run_id=lmev2-smoke-1
+
+# LoCoMo (short smoke test)
+gh workflow run benchmark-run.yml \
+  -f stage=prod \
   -f benchmark=locomo \
   -f provider=supermemory \
   -f preset=published \
-  -f run_id=locomo-sm-prod-1
+  -f limit=5 \
+  -f wait=true \
+  -f run_id=locomo-smoke-1
 ```
 
-Re-running with the same `run_id` resumes from the last R2 checkpoint unless `force=true` is set.
+### Resuming or restarting a run
 
-## HTTP API
+- **Resume:** Re-run with the exact same `run_id` and `force=false`. The container pulls its last R2 checkpoint (including chunked `ledger.jsonl` segments) and continues where it left off.
+- **Restart from scratch:** Re-run with `force=true`.
+- **Automatic recovery:** If Cloudflare recycles the container mid-run, the Worker's 60-second heartbeat boots a fresh container and resumes from R2 automatically (up to `maxRetries = 50` attempts, designed to survive multi-day runs like BEAM 10M).
 
-All `/runs*` routes require `Authorization: Bearer <RUNNER_AUTH_TOKEN>`.
+---
 
-- `GET /health` — Worker health check
-- `POST /runs` — Start or resume a run (`{ runId, benchmark, provider, preset, config, limit, ... }`)
-- `GET /runs` — List runs stored in R2
-- `GET /runs/:runId` — Live run status, attempts, verification result, score summary, and report URL
-- `GET /runs/:runId/logs` — Full synced `runner.log` (or live tail)
-- `POST /runs/:runId/cancel` — Stop the container and flush final R2 sync
-- `GET /reports/:runId/report/index.html` — Static HTML protocol report served directly from R2
+## 2. Monitor Progress & Cancel a Run
+
+Use `curl` against the Worker URL (`MEMORYBENCH_RUNNER_URL` in GitHub Actions variables) with `RUNNER_AUTH_TOKEN`:
+
+```bash
+export RUNNER_URL="https://memorybench-runner.dhravya.workers.dev"
+export RUNNER_AUTH_TOKEN="<team bearer token>"
+
+# List all runs in R2
+curl -sS "$RUNNER_URL/runs" \
+  -H "Authorization: Bearer $RUNNER_AUTH_TOKEN"
+
+# Check live status, sync time, score summary, and last 200 log lines
+curl -sS "$RUNNER_URL/runs/<runId>" \
+  -H "Authorization: Bearer $RUNNER_AUTH_TOKEN"
+
+# Stream the full synced runner.log (updated every 30s)
+curl -sS "$RUNNER_URL/runs/<runId>/logs" \
+  -H "Authorization: Bearer $RUNNER_AUTH_TOKEN"
+
+# Cancel a running job (sends SIGTERM, flushes R2, stops container)
+curl -sS -X POST "$RUNNER_URL/runs/<runId>/cancel" \
+  -H "Authorization: Bearer $RUNNER_AUTH_TOKEN"
+```
+
+**Run statuses:** `starting` → `fetching` → `running` → `verifying` → `completed` (or `failed` / `cancelled`).
+
+> **Note on BEAM ETAs:** Early BEAM evaluation ETAs can look longer than actual runtime because `event_ordering` questions run first and have longer serial alignment chains.
+
+---
+
+## 3. Where Results Live
+
+Every run persists to the retained R2 bucket (`memorybench-runs` in prod, `memorybench-runs-staging` in staging) under `runs/<runId>/`:
+
+| Path | What it holds |
+|---|---|
+| `report/index.html` | Standalone HTML protocol report |
+| `scores.json` / `aggregated_metrics.json` | Official scores and summary |
+| `verification.json` | Output of `memorybench verify`, `audit`, and `report` |
+| `manifest.json` | Pinned dataset commits, config hash, deviations, and git SHA |
+| `plan.json` | Frozen document and question list |
+| `freeze.json` | Ledger sequence proving ingest finished before search |
+| `ingest/<container>.json` | Per-conversation ingested doc IDs and timestamps |
+| `questions/<qid>.json` | Per-question retrieval, reader answer, and judge score |
+| `ledger.jsonl` (or `ledger.jsonl.chunks/*`) | Append-only hash-chained log of every HTTP call (automatically chunked under Cloudflare's 100 MiB upload cap for BEAM 10M) |
+| `official/` | Export formatted for upstream evaluation scripts |
+| `runner.log`, `record.json`, `status.json` | Cloud runner logs and metadata |
+
+Fetch individual files through the Worker (requires Bearer token while `PUBLIC_REPORTS=false`):
+
+```bash
+curl -sS "$RUNNER_URL/reports/<runId>/scores.json" \
+  -H "Authorization: Bearer $RUNNER_AUTH_TOKEN"
+
+curl -sS "$RUNNER_URL/reports/<runId>/report/index.html" \
+  -H "Authorization: Bearer $RUNNER_AUTH_TOKEN" -o report.html
+```
+
+---
+
+## 4. Security & Cost Guardrails
+
+- **GitHub Actions:** `benchmark-run.yml` only triggers on `workflow_dispatch` (restricted to collaborators with Write access). PR CI (`ci.yml`) has no Cloudflare, Supermemory, or LLM secrets.
+- **Worker authentication:** All `/runs*` and `/reports*` routes require `Authorization: Bearer <RUNNER_AUTH_TOKEN>` (checked before touching R2 or Containers). `/internal/runs/*` requires an Alchemy-generated 32-byte `INTERNAL_SECRET`. Only `GET /health` is public and returns static JSON without waking containers or hitting R2.
+- **Compute caps & auto-sleep:** Containers are capped at `MEMORYBENCH_MAX_INSTANCES=10` and scale to zero 15 minutes after finishing (`sleepAfter = "15m"`). A `standard-2` container costs roughly **$0.07–$0.13/hour** on Cloudflare; almost all spend is Supermemory/LLM API usage.
+- **Keep `PUBLIC_REPORTS=false`** unless `/reports/:runId/*` is restricted to the `report/` subpath.
+
+---
+
+## 5. Deploying & Repo Configuration
+
+Pushes to `main` touching `pyproject.toml`, `src/**`, `cloud/**`, or `Dockerfile` automatically deploy `prod` via `.github/workflows/cloud-deploy.yml` (or trigger **Cloud Runner Deploy** manually for `prod` / `staging`).
+
+**Required GitHub Secrets** (`Settings → Secrets and variables → Actions → Secrets`):
+- `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`
+- `RUNNER_AUTH_TOKEN`
+- Provider / LLM keys: `SUPERMEMORY_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (optional: `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`)
+
+**GitHub Variables** (`Settings → Secrets and variables → Actions → Variables`):
+- `MEMORYBENCH_RUNNER_URL` — Deployed prod Worker URL
+- `MEMORYBENCH_STAGING_RUNNER_URL` — Optional staging Worker URL
+- Optional: `MEMORYBENCH_DOMAIN`, `MEMORYBENCH_R2_BUCKET` (default `memorybench-runs`), `MEMORYBENCH_CONTAINER_INSTANCE_TYPE` (default `standard-2`), `MEMORYBENCH_MAX_INSTANCES` (default `10`), `PUBLIC_REPORTS` (default `false`)

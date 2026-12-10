@@ -1,211 +1,135 @@
 # MemoryBench
 
-A pluggable benchmarking framework for evaluating memory and context systems.
+**OpenBench for memory benchmarks** — a reproducible, auditable evaluation harness for AI memory systems.
 
-<img width="3584" height="2154" alt="original" src="https://github.com/user-attachments/assets/7fe49b7e-ed0b-4861-92a5-fa5d199cfc72" />
+MemoryBench runs published memory benchmarks against their **authors' own datasets, prompts, and Python evaluators** at SHA-256-pinned commits, logs every HTTP call to a hash-chained ledger, and lets anyone independently verify, audit, and inspect every question in a finished run.
 
+> **Provider scope:** MemoryBench is starting with **Supermemory** end-to-end on this unified Python runner so every benchmark, verifier, and cloud job is rock-solid first. Other memory providers will be added back on top of the same interface.
 
-## Features
+## Supported Benchmarks
 
-- 🔌 Interoperable: mix and match any provider with any benchmark
-- 🧩 Bring your own benchmarks: plug in custom datasets and tasks
-- ♻️ Checkpointed runs: resume from any pipeline stage (ingest → index → search → answer → evaluate)
-- 🆚 Multi‑provider comparison: run the same benchmark across providers side‑by‑side
-- 🧪 Judge‑agnostic: swap GPT‑4o, Claude, Gemini, etc. without code changes
-- 📊 Structured reports: export run status, failures, and metrics for analysis
-- 🖥️ Web UI: inspect runs, questions, and failures interactively, in real-time!
+| Benchmark | Command | Scale / Questions | Evaluator |
+|---|---|---|---|
+| **BEAM** (`100K`, `500K`, `1M`, `10M`) | `memorybench run -b beam --preset beam100k` | 400 / 700 / 700 / 200 questions across 10 abilities | Upstream Python (`mohammadtavakoli78/BEAM`) |
+| **LongMemEval-S** | `memorybench run -b longmemeval --preset published` | 500 questions | Upstream Python (`xiaowu0162/LongMemEval`) |
+| **LongMemEval-V2** | `memorybench longmemeval-v2 --domain web --tier small` | Web & enterprise agent trajectories + image QA | Upstream Python (`xiaowu0162/LongMemEval-V2`) |
+| **LoCoMo** | `memorybench run -b locomo --preset published` | 1,540 questions (categories 1–4) | Pinned Mem0 LLM judge (Apache-2.0) |
+| **ATM-Bench** | `memorybench run -b atmbench --preset published` | 1,013 questions (plus 31-question hard set) | Upstream Python (`ATM-Bench`) |
+| **DolphinBench** | `memorybench dolphinbench <stage>` | 600 tests across 10 personas | Upstream Python (`Mem0ai/dolphinbench`) |
 
+Every benchmark lives in [`src/benchmarks/`](src/benchmarks/README.md), one folder each.
 
-```
-┌─────────────┐    ┌─────────────┐    ┌─────────────┐
-│  Benchmarks │    │  Providers  │    │   Judges    │
-│  (LoCoMo,   │    │ (Supermem,  │    │  (GPT-4o,   │
-│  LongMem..) │    │  Mem0, Zep) │    │  Claude..)  │
-└──────┬──────┘    └──────┬──────┘    └──────┬──────┘
-       └──────────────────┼──────────────────┘
-                         ▼
-             ┌───────────────────────┐
-             │      MemoryBench      │
-             └───────────┬───────────┘
-                         ▼
-   ┌────────┬─────────┬────────┬──────────┬────────┐
-   │ Ingest │ Indexing│ Search │  Answer  │Evaluate│
-   └────────┴─────────┴────────┴──────────┴────────┘
-```
+## Quickstart
 
-## Quick Start
+Requires Python 3.12+ (or [`uv`](https://docs.astral.sh/uv/)).
 
 ```bash
-bun install
-cp .env.example .env.local  # Add your API keys
-bun run src/index.ts run -p supermemory -b locomo
+git clone https://github.com/supermemoryai/memorybench.git
+cd memorybench
+
+# Install the CLI and protocol dependencies
+pip install -e .
+# or: uv venv && uv pip install -e ".[dev]"
+
+# Set API keys
+export SUPERMEMORY_API_KEY="..."
+export ANTHROPIC_API_KEY="..."
+export OPENAI_API_KEY="..."        # or OPENROUTER_API_KEY
 ```
 
-## Configuration
+### List benchmarks and presets
 
 ```bash
-# Providers (at least one)
-SUPERMEMORY_API_KEY=
-MEM0_API_KEY=
-ZEP_API_KEY=
-
-# Judges (at least one)
-OPENAI_API_KEY=
-ANTHROPIC_API_KEY=
-GOOGLE_API_KEY=
+memorybench list
 ```
 
-## Commands
-
-| Command | Description |
-|---------|-------------|
-| `run` | Full pipeline: ingest → index → search → answer → evaluate → report |
-| `compare` | Run benchmark across multiple providers simultaneously |
-| `ingest` | Ingest benchmark data into provider (and wait for indexing) |
-| `search` | Run search phase only |
-| `test` | Test single question |
-| `status` | Check run progress |
-| `list-questions` | Browse benchmark questions |
-| `show-failures` | Debug failed questions |
-| `serve` | Start web UI |
-| `protocol` | Fetch the pinned files for, and verify, report on, audit and compare runs made under a benchmark's own protocol |
-| `dolphinbench` | DolphinBench stages (setup, ingest, evaluate, ...) |
-| `help` | Show help (`help providers`, `help models`, `help benchmarks`) |
-
-## Options
-
-```
--p, --provider         Memory provider (supermemory, mem0, zep)
--b, --benchmark        Benchmark (locomo, longmemeval, convomem, beam, atmbench)
--j, --judge            Judge model (gpt-4o, sonnet-4, gemini-2.5-flash, etc.)
--r, --run-id           Run identifier (auto-generated if omitted)
--m, --answering-model  Model for answer generation (default: gpt-4o)
--l, --limit            Limit number of questions
--q, --question-id      Specific question (for test command)
---force                Clear checkpoint and restart
---preset NAME          Run the benchmark under its authors' protocol with named settings
-                       ("published", or a file of src/benchmarks/<benchmark>/configs/)
--c, --config FILE      Like --preset, for a settings file of your own
---benchmark-config X   beam, atmbench: the benchmark's own settings as JSON, e.g. '{"tier":"500K"}'
-```
-
-## Examples
+### Fetch pinned datasets and upstream evaluators
 
 ```bash
-# Full run
-bun run src/index.ts run -p mem0 -b locomo
+# Fetch everything (~700 MB, SHA-256 verified)
+memorybench fetch
 
-# With custom run ID
-bun run src/index.ts run -p mem0 -b locomo -r my-test
-
-# Resume existing run
-bun run src/index.ts run -r my-test
-
-# Limited questions
-bun run src/index.ts run -p supermemory -b locomo -l 10
-
-# Different models
-bun run src/index.ts run -p zep -b longmemeval -j sonnet-4 -m gemini-2.5-flash
-
-# Compare multiple providers
-bun run src/index.ts compare -p supermemory,mem0,zep -b locomo -s 5
-
-# BEAM with any provider: BEAM's own prompt, judge and scoring
-bun run src/index.ts run -p mem0 -b beam -m sonnet-4.5 -r mem0-beam
-
-# The settings behind a published number (never chosen unless named)
-bun run src/index.ts run -p supermemory -b locomo --preset published
-
-# Test single question
-bun run src/index.ts test -r my-test -q question_42
-
-# Debug
-bun run src/index.ts status -r my-test
-bun run src/index.ts show-failures -r my-test
+# Or fetch just one source / BEAM tier (e.g. BEAM 100K only)
+memorybench fetch --source beam_code
+memorybench fetch --source beam_chats --prefix chats/100K/
 ```
 
-## Pipeline
-
-```
-1. INGEST    Load benchmark sessions → Push to provider
-2. INDEX     Wait for provider indexing
-3. SEARCH    Query provider → Retrieve context
-4. ANSWER    Build prompt → Generate answer via LLM
-5. EVALUATE  Compare to ground truth → Score via judge
-6. REPORT    Aggregate scores → Output accuracy + latency
-```
-
-Each phase checkpoints independently. Failed runs resume from last successful point.
-
-## MemScore
-
-MemScore is a composite metric that captures three dimensions of provider performance in a single line:
-
-```
-accuracy% / latencyMs / contextTokens
-```
-
-| Component | What it measures |
-|-----------|-----------------|
-| **Quality** | Answer accuracy — `(correct / total) * 100` from judge evaluations |
-| **Latency** | Average search response time in milliseconds |
-| **Tokens** | Average context tokens sent to the answering model (counted client-side) |
-
-After a run completes, MemScore appears in the CLI summary:
-
-```
-Summary:
-  Total Questions: 50
-  Correct: 43
-  Accuracy: 86.00%
-  MemScore: 86% / 145ms / 1823tok
-```
-
-MemScore is intentionally a triple, not a single number — collapsing quality, latency, and cost into one score hides important tradeoffs. Use it to compare providers side-by-side on the same benchmark:
+### Run a benchmark
 
 ```bash
-bun run src/index.ts compare -p supermemory,mem0,zep -b locomo -j gpt-4o
+# Quick 5-question smoke test on BEAM 100K
+memorybench run -b beam --preset beam100k -r beam100k-smoke --limit 5
+
+# Full LongMemEval-S run
+memorybench run -b longmemeval --preset published -r lme-run-1
+
+# Run any custom TOML config
+memorybench run -c src/benchmarks/locomo/configs/locomo.toml -r locomo-run-1
+
+# LongMemEval-V2 (uses its own upstream harness via uv)
+memorybench longmemeval-v2 --domain web --tier small --smoke --output data/runs/lmev2-smoke
+
+# DolphinBench (uses its own upstream driver)
+memorybench dolphinbench setup
 ```
 
-The `report.json` includes both a display string and structured `memscoreComponents` for programmatic use.
+Runs checkpoint continuously under `data/protocol/runs/<run-id>/` (override with `--runs-dir`). Re-running with the same `-r <run-id>` resumes cleanly from the last completed step without re-ingesting or re-answering finished questions.
 
-> **[Full MemScore documentation →](https://supermemory.ai/docs/memorybench/memscore)**
+### Verify, audit, report, and compare
 
-## Checkpointing
+Every finished protocol run can be checked offline with zero API calls:
 
-Runs persist to `data/runs/{runId}/`:
-- `checkpoint.json` - Run state and progress
-- `results/` - Search results per question
-- `report.json` - Final report
+```bash
+memorybench verify  data/protocol/runs/<run-id>           # check ledger hash-chain, freeze barrier, pins, and recompute scores
+memorybench audit   data/protocol/runs/<run-id>           # check for answer leakage and judge prompt integrity
+memorybench report  data/protocol/runs/<run-id>           # generate standalone HTML report (report/index.html)
+memorybench compare data/protocol/runs/<run-a> data/protocol/runs/<run-b>
+```
 
-Re-running same ID resumes. Use `--force` to restart.
+## Cloud Runner (Cloudflare Containers + R2)
 
-## Benchmark protocols and published results
+For multi-hour benchmarks (BEAM 1M / 10M, LongMemEval-S, LongMemEval-V2) without tying up a laptop, trigger **Actions → Run Cloud Benchmark** in GitHub Actions. Each run executes in its own isolated Cloudflare Container, syncs incremental checkpoints and chunked `ledger.jsonl` segments to R2 every 30 seconds, auto-resumes on container recycle, and runs `verify`, `audit`, and `report` on completion.
 
-A standard run compares providers under shared prompts and a judge of your choice. The same pipeline also runs a benchmark under its authors' own protocol: their data release, judge prompts and scoring, ported from their files at a pinned commit, with every model request kept in a hash-chained ledger so the run can be rechecked from its files. It is how the results on [supermemory.ai/research](https://supermemory.ai/research) were produced.
+See [`cloud/README.md`](cloud/README.md) for deployment, monitoring, resuming, and security details.
 
-- BEAM and ATM-Bench exist only under their protocols and run with any provider: `run -p <provider> -b beam`.
-- LoCoMo and LongMemEval run under theirs when a run names its settings: `--preset published`, `--preset <name>` or `--config <file>`. Without one, `run -p supermemory -b locomo` is the standard run.
-- `--preset published` with `-p supermemory` is the settings file behind the published number, down to each request Supermemory is sent.
+## Repository Layout
 
-A run under a protocol has the same `checkpoint.json`, `results/` and `report.json` as any other, and adds a manifest, a plan, the ledger and a trace per question; the official scores are in `report.json` under `official`.
+```text
+src/
+  protocol/           Unified Python runner: CLI, ledger, transport, verify, audit, report, compare
+  benchmarks/
+    beam/             BEAM (100K, 500K, 1M, 10M): pins.toml, adapter.py, configs/
+    longmemeval/      LongMemEval-S: pins.toml, adapter.py, configs/
+    longmemeval-v2/   LongMemEval-V2: upstream harness driver + Supermemory Cloud backend
+    locomo/           LoCoMo: pins.toml, adapter.py, configs/
+    atmbench/         ATM-Bench: pins.toml, adapter.py, configs/
+    dolphinbench/     DolphinBench: upstream harness driver + Supermemory backend
+tests/                Offline Python test suite (pytest)
+cloud/                Cloudflare Worker + Container + R2 runner (Alchemy + Bun)
+Dockerfile            Container image with /opt/protocol-venv and /opt/lmev2-venv
+```
 
-| Benchmark | Command | Read |
-|-----------|---------|------|
-| LongMemEval-S, LoCoMo, BEAM (100K, 500K, 1M), ATM-Bench | `bun run src/index.ts run -p supermemory -b <longmemeval\|locomo\|beam\|atmbench> --preset published`, then `protocol <verify\|report\|audit> <run id>` | [src/protocol/README.md](src/protocol/README.md) |
-| DolphinBench | `bun run src/index.ts dolphinbench <stage>` | [src/benchmarks/dolphinbench/README.md](src/benchmarks/dolphinbench/README.md) |
+## Development & Tests
 
-Every benchmark lives in [src/benchmarks/](src/benchmarks/README.md), one folder each.
+```bash
+# Python protocol tests (offline; no API spend)
+pip install -e ".[dev]"
+pytest tests/
 
-## Extending
+# Cloud runner tests (in cloud/)
+cd cloud && bun install && bun run check-types && bun test
+```
 
-| Component | Guide |
-|-----------|-------|
-| Add Provider | [src/providers/README.md](src/providers/README.md) |
-| Add Benchmark | [src/benchmarks/README.md](src/benchmarks/README.md) |
-| Add Judge | [src/judges/README.md](src/judges/README.md) |
-| Project Structure | [src/README.md](src/README.md) |
+## Documentation
+
+| Topic | Guide |
+|---|---|
+| Benchmarks & datasets | [`src/benchmarks/README.md`](src/benchmarks/README.md) |
+| Protocol guarantees & run artifacts | [`src/protocol/README.md`](src/protocol/README.md) |
+| LongMemEval-V2 runner | [`src/benchmarks/longmemeval-v2/README.md`](src/benchmarks/longmemeval-v2/README.md) |
+| DolphinBench runner | [`src/benchmarks/dolphinbench/README.md`](src/benchmarks/dolphinbench/README.md) |
+| Cloud runner (Cloudflare Containers + R2) | [`cloud/README.md`](cloud/README.md) |
 
 ## License
 
-MIT
+MIT. Upstream benchmark datasets and evaluation scripts are downloaded at runtime under their original licenses (recorded in each benchmark's `pins.toml`).

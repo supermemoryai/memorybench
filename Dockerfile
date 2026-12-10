@@ -31,10 +31,7 @@ RUN uv venv --python 3.11 /opt/lmev2-venv && \
       httpx "transformers==5.3.0" && \
     chmod -R a+rX /opt/uv-python /opt/lmev2-venv
 
-COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile --production
-
-COPY tsconfig.json ./
+COPY pyproject.toml ./
 COPY src ./src
 COPY cloud/src/types.ts ./cloud/src/types.ts
 COPY cloud/container ./cloud/container

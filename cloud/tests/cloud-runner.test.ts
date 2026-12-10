@@ -4,15 +4,12 @@ import { tmpdir } from "os"
 import { join, resolve } from "path"
 import { R2RunSyncClient } from "../container/r2-sync.ts"
 import {
-  resolveOpenAICompatibleConfig,
-  resolveProviderConfig,
-} from "../../src/orchestrator/protocol.ts"
-import {
+  buildLongMemEvalV2CliArgs,
   buildPythonRunCliArgs,
-  buildRunCliArgs,
   createContainerApp,
   inferBeamTierPrefix,
   inferBenchmarkFromConfig,
+  isLongMemEvalV2Request,
   resolvePythonConfigPath,
   shouldUsePythonProtocolRunner,
   sourcesForBenchmark,
@@ -86,70 +83,18 @@ function createMockR2Fetch(expectedSecret: string) {
   return { fetchImpl, store, getPutCount: () => putCount }
 }
 
-describe("cloud runner CLI argument construction", () => {
-  test("builds preset args for published protocol runs", () => {
-    const args = buildRunCliArgs(
-      {
-        runId: "locomo-prod-1",
-        benchmark: "locomo",
-        provider: "supermemory",
-        preset: "published",
-        limit: 10,
-      },
-      "/app/data/runs"
-    )
-    expect(args).toEqual([
-      "run",
-      "--runs-dir",
-      "/app/data/runs",
-      "-r",
-      "locomo-prod-1",
-      "-p",
-      "supermemory",
-      "-b",
-      "locomo",
-      "--preset",
-      "published",
-      "-l",
-      "10",
-    ])
-  })
-
-  test("prefers -c config over -b/--preset and forwards benchmarkConfig", () => {
-    const args = buildRunCliArgs(
-      {
-        runId: "beam-500k-1",
-        benchmark: "beam",
-        config: "src/benchmarks/beam/configs/beam500k.toml",
-        benchmarkConfig: { tier: "500K" },
-        force: true,
-      },
-      "/tmp/runs"
-    )
-    expect(args).toEqual([
-      "run",
-      "--runs-dir",
-      "/tmp/runs",
-      "-r",
-      "beam-500k-1",
-      "-c",
-      "src/benchmarks/beam/configs/beam500k.toml",
-      "--benchmark-config",
-      '{"tier":"500K"}',
-      "--force",
-    ])
-  })
-
+describe("cloud runner Python routing and argument construction", () => {
   test("maps each protocol benchmark to its pinned dataset sources", () => {
     expect(sourcesForBenchmark("locomo")).toEqual([
       "locomo",
+      "locomo_driver",
       "mem0_locomo_judge",
       "mem0_locomo_support",
     ])
     expect(sourcesForBenchmark("longmemeval")).toEqual(["longmemeval_code", "longmemeval_data"])
     expect(sourcesForBenchmark("beam")).toEqual(["beam_code", "beam_chats"])
     expect(sourcesForBenchmark("atmbench")).toEqual(["atm_code", "atm_data"])
-    expect(sourcesForBenchmark("convomem")).toEqual([])
+    expect(sourcesForBenchmark("longmemeval-v2")).toEqual([])
   })
 
   test("infers benchmark name from TOML config when benchmark field is omitted", () => {
@@ -160,44 +105,155 @@ describe("cloud runner CLI argument construction", () => {
     expect(inferBenchmarkFromConfig("src/benchmarks/beam/configs/beam100k.toml", repoRoot)).toBe(
       "beam"
     )
+    expect(inferBenchmarkFromConfig("src/benchmarks/atmbench/configs/atm.toml", repoRoot)).toBe(
+      "atmbench"
+    )
     expect(inferBenchmarkFromConfig("nonexistent/longmemeval/custom.toml", repoRoot)).toBe(
       "longmemeval"
     )
   })
 
-  test("supports OpenRouter when configured and falls back to direct OPENAI_API_KEY", () => {
-    const pcfg = {
-      type: "openai_compatible",
-      base_url: "https://openrouter.ai/api/v1",
-      api_key_env: "OPENROUTER_API_KEY",
-      model_prefix: "openai/",
-      rpm: 60,
+  test("routes all Supermemory protocol benchmarks to Python and resolves configs", () => {
+    const repoRoot = resolve(import.meta.dir, "..", "..")
+
+    for (const benchmark of ["beam", "longmemeval", "locomo", "atmbench"]) {
+      expect(
+        shouldUsePythonProtocolRunner({ runId: "r", benchmark, provider: "supermemory" }, repoRoot)
+      ).toBe(true)
     }
-    expect(resolveProviderConfig(pcfg, { OPENROUTER_API_KEY: "or-key" })).toEqual(pcfg)
-    expect(resolveProviderConfig(pcfg, { OPENAI_API_KEY: "oa-key" })).toEqual({
-      type: "openai_compatible",
-      base_url: "https://api.openai.com/v1",
-      api_key_env: "OPENAI_API_KEY",
-      rpm: 60,
-    })
-    expect(resolveProviderConfig(pcfg, {})).toEqual(pcfg)
-    expect(resolveOpenAICompatibleConfig(pcfg, { OPENROUTER_API_KEY: "or-key" })).toEqual({
-      baseUrl: "https://openrouter.ai/api/v1",
-      apiKey: "or-key",
-      modelPrefix: "openai/",
-    })
-    expect(resolveOpenAICompatibleConfig(pcfg, { OPENAI_API_KEY: "oa-key" })).toEqual({
-      baseUrl: "https://api.openai.com/v1",
-      apiKey: "oa-key",
-      modelPrefix: "",
-    })
-    expect(() => resolveOpenAICompatibleConfig(pcfg, {})).toThrow("OPENROUTER_API_KEY")
+    expect(
+      shouldUsePythonProtocolRunner(
+        { runId: "r3", benchmark: "", config: "src/benchmarks/longmemeval/configs/lme.toml" },
+        repoRoot
+      )
+    ).toBe(true)
+    expect(
+      shouldUsePythonProtocolRunner(
+        { runId: "r4", benchmark: "beam", provider: "mem0", preset: "beam100k" },
+        repoRoot
+      )
+    ).toBe(false)
+
+    expect(
+      resolvePythonConfigPath({ runId: "r1", benchmark: "beam", preset: "beam100k" }, repoRoot)
+    ).toBe("src/benchmarks/beam/configs/beam100k.toml")
+    expect(
+      resolvePythonConfigPath(
+        { runId: "r2", benchmark: "longmemeval", preset: "published" },
+        repoRoot
+      )
+    ).toBe("src/benchmarks/longmemeval/configs/lme.toml")
+    expect(
+      resolvePythonConfigPath({ runId: "r3", benchmark: "locomo", preset: "published" }, repoRoot)
+    ).toBe("src/benchmarks/locomo/configs/locomo.toml")
+    expect(
+      resolvePythonConfigPath(
+        { runId: "r4", benchmark: "atmbench", preset: "published" },
+        repoRoot
+      )
+    ).toBe("src/benchmarks/atmbench/configs/atm.toml")
+
+    expect(
+      inferBeamTierPrefix(
+        { runId: "r1", benchmark: "beam", preset: "beam100k" },
+        "src/benchmarks/beam/configs/beam100k.toml",
+        repoRoot
+      )
+    ).toBe("chats/100K/")
+
+    expect(
+      buildPythonRunCliArgs(
+        {
+          runId: "r1",
+          benchmark: "beam",
+          preset: "beam100k",
+          limit: 5,
+          answeringModel: "claude-sonnet-5-5",
+          judge: "gpt-4.1-mini",
+          benchmarkConfig: { tier: "100K" },
+        },
+        "/tmp/runs",
+        repoRoot
+      )
+    ).toEqual([
+      "-m",
+      "protocol.cli",
+      "run",
+      "-c",
+      "src/benchmarks/beam/configs/beam100k.toml",
+      "-r",
+      "r1",
+      "--runs-dir",
+      "/tmp/runs",
+      "--limit",
+      "5",
+      "--benchmark-config",
+      '{"tier":"100K"}',
+      "--answering-model",
+      "claude-sonnet-5-5",
+      "--judge",
+      "gpt-4.1-mini",
+    ])
+  })
+
+  test("routes LongMemEval-V2 requests and builds CLI flags", () => {
+    const repoRoot = resolve(import.meta.dir, "..", "..")
+    expect(isLongMemEvalV2Request({ runId: "v2", benchmark: "longmemeval-v2" }, repoRoot)).toBe(
+      true
+    )
+    expect(isLongMemEvalV2Request({ runId: "v2", benchmark: "lme_v2" }, repoRoot)).toBe(true)
+
+    expect(
+      buildLongMemEvalV2CliArgs(
+        {
+          runId: "v2-smoke",
+          benchmark: "longmemeval-v2",
+          preset: "smoke",
+          answeringModel: "gpt-4.1",
+          judge: "gpt-5.2",
+          benchmarkConfig: {
+            domain: "web",
+            tier: "small",
+            searchLimit: 12,
+            includeRelated: true,
+            pollInterval: 6,
+          },
+        },
+        "/tmp/runs/v2-smoke"
+      )
+    ).toEqual([
+      "src/benchmarks/longmemeval-v2/run.py",
+      "--domain",
+      "web",
+      "--tier",
+      "small",
+      "--output",
+      "/tmp/runs/v2-smoke",
+      "--allow-existing",
+      "--smoke",
+      "--answering-model",
+      "gpt-4.1",
+      "--judge",
+      "gpt-5.2",
+      "--search-limit",
+      "12",
+      "--include-related",
+      "--poll-interval",
+      "6",
+    ])
   })
 })
 
 describe("benchmark-run.yml workflow trigger script", () => {
   function extractTriggerScript(): string {
-    const workflowPath = resolve(import.meta.dir, "..", "..", ".github", "workflows", "benchmark-run.yml")
+    const workflowPath = resolve(
+      import.meta.dir,
+      "..",
+      "..",
+      ".github",
+      "workflows",
+      "benchmark-run.yml"
+    )
     const yaml = readFileSync(workflowPath, "utf8")
     const marker = "        run: |\n"
     const start = yaml.indexOf(marker)
@@ -411,208 +467,14 @@ describe("R2RunSyncClient", () => {
 })
 
 describe("createContainerApp end-to-end", () => {
-  test("restores prior checkpoint, runs CLI, auto-verifies protocol output, and syncs report to R2", async () => {
-    const secret = "container-secret-123"
-    const mock = createMockR2Fetch(secret)
-    const fakeRepo = makeTempDir("mb-fake-repo-")
-    const runsDir = join(fakeRepo, "data", "runs")
-    mkdirSync(join(fakeRepo, "src"), { recursive: true })
-
-    // Pre-seed a checkpoint file in R2 to prove restore runs before execution.
-    mock.store.set("runs/e2e-run-1/checkpoint.json", {
-      body: new TextEncoder().encode(JSON.stringify({ resumedFrom: "r2" })),
-      contentType: "application/json",
-    })
-
-    // Minimal fake memorybench CLI entrypoint that checks restored checkpoint and handles verify/audit/report.
-    writeFileSync(
-      join(fakeRepo, "src", "index.ts"),
-      `
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs"
-import { join } from "path"
-
-const args = process.argv.slice(2)
-const cmd = args[0]
-if (cmd === "run") {
-  const runsDirIdx = args.indexOf("--runs-dir")
-  const runIdIdx = args.indexOf("-r")
-  const runDir = join(args[runsDirIdx + 1], args[runIdIdx + 1])
-  const prior = JSON.parse(readFileSync(join(runDir, "checkpoint.json"), "utf8"))
-  if (prior.resumedFrom !== "r2") process.exit(2)
-  console.log("resumed checkpoint from R2 successfully")
-  writeFileSync(join(runDir, "manifest.json"), JSON.stringify({ benchmark: "locomo" }))
-  writeFileSync(join(runDir, "report.json"), JSON.stringify({ summary: { accuracy: 1, totalQuestions: 2 } }))
-  process.exit(0)
-}
-if (cmd === "protocol" && args[1] === "verify") {
-  console.log("VERIFIED: 2 questions, 10 ledger records")
-  process.exit(0)
-}
-if (cmd === "protocol" && args[1] === "audit") {
-  console.log("ALL CHECKS PASSED across 1 run(s)")
-  process.exit(0)
-}
-if (cmd === "protocol" && args[1] === "report") {
-  const runDir = args[2]
-  mkdirSync(join(runDir, "report"), { recursive: true })
-  writeFileSync(join(runDir, "report", "index.html"), "<h1>Verified Report</h1>")
-  console.log(join(runDir, "report", "index.html"))
-  process.exit(0)
-}
-process.exit(1)
-`
-    )
-
-    const app = createContainerApp({
-      repoRoot: fakeRepo,
-      runsDir,
-      syncIntervalMs: 60_000,
-      gitSha: "abc1234",
-      fetchImpl: mock.fetchImpl,
-      skipDatasetFetch: true,
-    })
-
-    const health = await app.fetch(new Request("http://container/health"))
-    expect(health.status).toBe(200)
-    expect(await health.json()).toEqual({
-      ok: true,
-      gitSha: "abc1234",
-      status: "idle",
-      runId: null,
-    })
-
-    const payload: ContainerStartPayload = {
-      request: {
-        runId: "e2e-run-1",
-        benchmark: "locomo",
-        provider: "supermemory",
-        preset: "published",
-        gitSha: "deadbeef",
-      },
-      callbackOrigin: "https://runner.example.com",
-      internalSecret: secret,
-      runtimeEnv: { SUPERMEMORY_API_KEY: "test-key" },
-    }
-
-    const startRes = await app.fetch(
-      new Request("http://container/start", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      })
-    )
-    expect(startRes.status).toBe(202)
-
-    await app.waitForIdle()
-
-    // Unauthorized status check must fail once secret is bound.
-    const unauth = await app.fetch(new Request("http://container/status"))
-    expect(unauth.status).toBe(401)
-
-    const statusRes = await app.fetch(
-      new Request("http://container/status", {
-        headers: { "x-internal-secret": secret },
-      })
-    )
-    expect(statusRes.status).toBe(200)
-    const status = (await statusRes.json()) as RunProgress
-    expect(status.status).toBe("completed")
-    expect(status.gitSha).toBe("deadbeef")
-    expect(status.summary).toEqual({ accuracy: 1, totalQuestions: 2 })
-    expect(status.verification?.verifyOk).toBe(true)
-    expect(status.verification?.auditOk).toBe(true)
-    expect(status.verification?.reportGenerated).toBe(true)
-
-    // Verify all artifacts landed in R2.
-    expect(mock.store.has("runs/e2e-run-1/report/index.html")).toBe(true)
-    expect(mock.store.has("runs/e2e-run-1/verification.json")).toBe(true)
-    expect(mock.store.has("runs/e2e-run-1/status.json")).toBe(true)
-    expect(mock.store.has("runs/e2e-run-1/runner.log")).toBe(true)
-    expect(new TextDecoder().decode(mock.store.get("runs/e2e-run-1/report/index.html")!.body)).toBe(
-      "<h1>Verified Report</h1>"
-    )
-    expect(existsSync(resolve(runsDir, "e2e-run-1", "verification.json"))).toBe(true)
-  })
-
-  test("routes Supermemory BEAM and LongMemEval runs to the Python protocol runner", () => {
-    const repoRoot = resolve(import.meta.dir, "..", "..")
-
-    expect(
-      shouldUsePythonProtocolRunner({ runId: "r1", benchmark: "beam", provider: "supermemory", preset: "beam100k" }, repoRoot)
-    ).toBe(true)
-    expect(
-      shouldUsePythonProtocolRunner({ runId: "r2", benchmark: "longmemeval", provider: "supermemory", preset: "published" }, repoRoot)
-    ).toBe(true)
-    expect(
-      shouldUsePythonProtocolRunner({ runId: "r3", benchmark: "", config: "src/benchmarks/longmemeval/configs/lme.toml" }, repoRoot)
-    ).toBe(true)
-    // Non-Supermemory providers and deferred benchmarks stay on the Bun CLI path.
-    expect(
-      shouldUsePythonProtocolRunner({ runId: "r4", benchmark: "beam", provider: "mem0", preset: "beam100k" }, repoRoot)
-    ).toBe(false)
-    expect(
-      shouldUsePythonProtocolRunner({ runId: "r5", benchmark: "locomo", provider: "supermemory", preset: "published" }, repoRoot)
-    ).toBe(false)
-
-    expect(
-      resolvePythonConfigPath({ runId: "r1", benchmark: "beam", preset: "beam100k" }, repoRoot)
-    ).toBe("src/benchmarks/beam/configs/beam100k.toml")
-    expect(
-      resolvePythonConfigPath({ runId: "r2", benchmark: "longmemeval", preset: "published" }, repoRoot)
-    ).toBe("src/benchmarks/longmemeval/configs/lme.toml")
-    expect(
-      inferBeamTierPrefix(
-        { runId: "r1", benchmark: "beam", preset: "beam100k" },
-        "src/benchmarks/beam/configs/beam100k.toml",
-        repoRoot
-      )
-    ).toBe("chats/100K/")
-    expect(
-      buildPythonRunCliArgs(
-        {
-          runId: "r1",
-          benchmark: "beam",
-          preset: "beam100k",
-          limit: 5,
-          answeringModel: "claude-sonnet-5-5",
-          judge: "gpt-4.1-mini",
-          benchmarkConfig: { tier: "100K" },
-        },
-        "/tmp/runs",
-        repoRoot
-      )
-    ).toEqual([
-      "-m",
-      "protocol.cli",
-      "run",
-      "-c",
-      "src/benchmarks/beam/configs/beam100k.toml",
-      "-r",
-      "r1",
-      "--runs-dir",
-      "/tmp/runs",
-      "--limit",
-      "5",
-      "--benchmark-config",
-      '{"tier":"100K"}',
-      "--answering-model",
-      "claude-sonnet-5-5",
-      "--judge",
-      "gpt-4.1-mini",
-    ])
-  })
-
-  test("executes a Supermemory BEAM run via Python subprocess with tier-scoped fetch and R2 sync", async () => {
+  test("restores prior checkpoint, executes a Python BEAM run, verifies/audits/reports in Python, and syncs to R2", async () => {
     const fakeRepo = makeTempDir("mb-py-repo-")
     const runsDir = join(fakeRepo, "data", "runs")
     const beamConfigRel = "src/benchmarks/beam/configs/beam100k.toml"
     mkdirSync(join(fakeRepo, "src", "benchmarks", "beam", "configs"), { recursive: true })
-    writeFileSync(join(fakeRepo, beamConfigRel), 'benchmark = "beam"\n[benchmark]\ntier = "100K"\n', "utf8")
-
-    // Fake Bun CLI only handles `protocol audit` for the Python run.
     writeFileSync(
-      join(fakeRepo, "src", "index.ts"),
-      `if (Bun.argv[2] === "protocol" && Bun.argv[3] === "audit") { console.log("audit ok"); process.exit(0) }\nprocess.exit(1)\n`,
+      join(fakeRepo, beamConfigRel),
+      'benchmark = "beam"\n[benchmark]\ntier = "100K"\n',
       "utf8"
     )
 
@@ -628,13 +490,17 @@ if [ "$sub" = "fetch" ]; then
 fi
 if [ "$sub" = "run" ]; then
   rundir="${runsDir}/py-beam-1"
-  mkdir -p "$rundir"
+  grep -q '"resumedFrom":"r2"' "$rundir/checkpoint.json" || exit 2
   printf '{"schema_version":1}\\n' > "$rundir/manifest.json"
   printf '{"results":{"overall":0.75,"total":2}}\\n' > "$rundir/scores.json"
   exit 0
 fi
 if [ "$sub" = "verify" ]; then
   echo "verified"
+  exit 0
+fi
+if [ "$sub" = "audit" ]; then
+  echo "audit ok"
   exit 0
 fi
 if [ "$sub" = "report" ]; then
@@ -649,12 +515,27 @@ exit 1
 
     const secret = "py-e2e-secret"
     const mock = createMockR2Fetch(secret)
+    mock.store.set("runs/py-beam-1/checkpoint.json", {
+      body: new TextEncoder().encode(JSON.stringify({ resumedFrom: "r2" })),
+      contentType: "application/json",
+    })
+
     const app = createContainerApp({
       repoRoot: fakeRepo,
       runsDir,
       syncIntervalMs: 50,
+      gitSha: "abc1234",
       fetchImpl: mock.fetchImpl,
       pythonBin: fakePythonPath,
+    })
+
+    const health = await app.fetch(new Request("http://container/health"))
+    expect(health.status).toBe(200)
+    expect(await health.json()).toEqual({
+      ok: true,
+      gitSha: "abc1234",
+      status: "idle",
+      runId: null,
     })
 
     const startPayload: ContainerStartPayload = {
@@ -664,6 +545,7 @@ exit 1
         provider: "supermemory",
         preset: "beam100k",
         limit: 2,
+        gitSha: "deadbeef",
       },
       callbackOrigin: "http://internal.test",
       internalSecret: secret,
@@ -683,6 +565,10 @@ exit 1
     expect(startRes.status).toBe(202)
     await app.waitForIdle()
 
+    // Unauthorized status check must fail once secret is bound.
+    const unauth = await app.fetch(new Request("http://container/status"))
+    expect(unauth.status).toBe(401)
+
     const statusRes = await app.fetch(
       new Request("http://container/status", {
         headers: { "x-internal-secret": secret },
@@ -690,6 +576,7 @@ exit 1
     )
     const status = (await statusRes.json()) as RunProgress
     expect(status.status).toBe("completed")
+    expect(status.gitSha).toBe("deadbeef")
     expect(status.summary).toEqual({ overall: 0.75, total: 2 })
     expect(status.verification?.verifyOk).toBe(true)
     expect(status.verification?.auditOk).toBe(true)
@@ -698,10 +585,15 @@ exit 1
     const pyCalls = readFileSync(recordedCallsPath, "utf8").trim().split("\n")
     expect(pyCalls[0]).toBe("-m protocol.cli fetch --source beam_code")
     expect(pyCalls[1]).toBe("-m protocol.cli fetch --source beam_chats --prefix chats/100K/")
-    expect(pyCalls[2]).toContain("-m protocol.cli run -c src/benchmarks/beam/configs/beam100k.toml -r py-beam-1")
+    expect(pyCalls[2]).toContain(
+      "-m protocol.cli run -c src/benchmarks/beam/configs/beam100k.toml -r py-beam-1"
+    )
     expect(pyCalls[2]).toContain("--limit 2")
     expect(pyCalls[3]).toContain("-m protocol.cli verify")
-    expect(pyCalls[4]).toContain("-m protocol.cli report")
+    expect(pyCalls[4]).toContain("-m protocol.cli audit")
+    expect(pyCalls[5]).toContain("-m protocol.cli report")
     expect(mock.store.has("runs/py-beam-1/report/index.html")).toBe(true)
+    expect(mock.store.has("runs/py-beam-1/verification.json")).toBe(true)
+    expect(existsSync(resolve(runsDir, "py-beam-1", "verification.json"))).toBe(true)
   })
 })
