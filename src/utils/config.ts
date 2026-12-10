@@ -6,6 +6,7 @@ export interface Config {
   openaiApiKey: string
   anthropicApiKey: string
   googleApiKey: string
+  epApiUrl: string
 }
 
 export const config: Config = {
@@ -16,6 +17,7 @@ export const config: Config = {
   openaiApiKey: process.env.OPENAI_API_KEY || "",
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || "",
   googleApiKey: process.env.GOOGLE_API_KEY || "",
+  epApiUrl: process.env.EP_API_URL || "http://127.0.0.1:12088",
 }
 
 export function getProviderConfig(provider: string): { apiKey: string; baseUrl?: string } {
@@ -30,6 +32,8 @@ export function getProviderConfig(provider: string): { apiKey: string; baseUrl?:
       return { apiKey: config.openaiApiKey } // Filesystem uses OpenAI for memory extraction
     case "rag":
       return { apiKey: config.openaiApiKey } // RAG provider uses OpenAI for embeddings
+    case "evolving-profile":
+      return { apiKey: "", baseUrl: config.epApiUrl } // Local-first EP Memory API (zero cloud key required)
     default:
       throw new Error(`Unknown provider: ${provider}`)
   }

@@ -108,4 +108,4 @@ export interface DocumentStore {
   profile(namespace: string, tags?: Tags): Promise<CallResult>
 }
 
-export type ProviderName = "supermemory" | "mem0" | "zep" | "filesystem" | "rag"
+export type ProviderName = "supermemory" | "mem0" | "zep" | "filesystem" | "rag" | "evolving-profile"
