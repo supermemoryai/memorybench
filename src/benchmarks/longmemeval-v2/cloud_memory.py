@@ -2,11 +2,14 @@
 
 import json
 import os
+import random
 import time
 import uuid
 
 import httpx
 from memory_modules.memory import Memory, register_memory
+
+RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 
 
 @register_memory
@@ -15,15 +18,46 @@ class CloudMemory(Memory):
 
     def __init__(self, memory_params):
         super().__init__(memory_params)
+        params = memory_params or {}
         # The official harness builds one instance per distinct evaluation history.
         # A fresh namespace prevents a different question's history entering search.
         self.namespace = f"lme-v2-{uuid.uuid4().hex}"
         self.documents = 0
+        self.max_attempts = int(params.get("max_attempts", 12))
+        self.first_poll_seconds = float(params.get("first_poll_seconds", 10.0))
+        self.poll_interval_seconds = float(params.get("poll_interval_seconds", 5.0))
+        self.search_limit = int(params.get("search_limit", 10))
+        self.include_related = bool(params.get("include_related", False))
         self.client = httpx.Client(
             base_url=f"https://api.supermemory.ai/ns/{self.namespace}/",
             headers={"Authorization": f"Bearer {os.environ['SUPERMEMORY_API_KEY']}"},
             timeout=90,
         )
+
+    def _request_json(self, method: str, path: str, **kwargs):
+        last_exc: Exception | None = None
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                resp = self.client.request(method, path, **kwargs)
+                if resp.status_code in RETRYABLE_STATUS and attempt < self.max_attempts:
+                    retry_after = resp.headers.get("retry-after")
+                    try:
+                        delay = float(retry_after) if retry_after else min(60.0, 2.0 * (1.7 ** (attempt - 1)))
+                    except ValueError:
+                        delay = min(60.0, 2.0 * (1.7 ** (attempt - 1)))
+                    time.sleep(delay + random.uniform(0.0, 0.5))
+                    continue
+                resp.raise_for_status()
+                return resp.json()
+            except (httpx.TransportError, httpx.TimeoutException) as exc:
+                last_exc = exc
+                if attempt >= self.max_attempts:
+                    raise
+                delay = min(60.0, 2.0 * (1.7 ** (attempt - 1)))
+                time.sleep(delay + random.uniform(0.0, 0.5))
+        if last_exc:
+            raise last_exc
+        raise RuntimeError(f"Supermemory request failed after {self.max_attempts} attempts: {method} {path}")
 
     def insert(self, trajectory):
         # Keep the states and actions in order. Index accessibility text; the
@@ -35,19 +69,19 @@ class CloudMemory(Memory):
                             ensure_ascii=False)
         pending = []
         for start in range(0, max(len(text), 1), 32000):
-            result = self.client.post("document", json={
+            result = self._request_json("POST", "document", json={
                 "content": header + "\n" + text[start:start + 32000],
                 "metadata": {"trajectoryId": trajectory["id"], "offset": start},
                 "dreaming": "instant",
-            }).raise_for_status().json()
+            })
             pending.append(result["id"])
             self.documents += 1
 
         deadline = time.monotonic() + 1200
-        time.sleep(10)
+        time.sleep(self.first_poll_seconds)
         while pending:
             for doc_id in pending.copy():
-                system = self.client.get(f"document/{doc_id}").raise_for_status().json()["system"]
+                system = self._request_json("GET", f"document/{doc_id}")["system"]
                 status = (system["status"], system["dreamingStatus"])
                 if status == ("done", "done"):
                     pending.remove(doc_id)
@@ -56,12 +90,13 @@ class CloudMemory(Memory):
             if pending:
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Cloud documents still processing in {self.namespace}: {pending}")
-                time.sleep(2)
+                time.sleep(self.poll_interval_seconds)
 
     def query(self, query, query_image=None):
-        results = self.client.post("search", json={
-            "query": query, "searchMode": "hybrid", "limit": 10,
-        }).raise_for_status().json()["results"]
+        body = {"query": query, "searchMode": "hybrid", "limit": self.search_limit}
+        if self.include_related:
+            body["include"] = {"related": True}
+        results = self._request_json("POST", "search", json=body)["results"]
         evidence = []
         for hit in results:
             text = hit.get("memory") or hit.get("chunk")

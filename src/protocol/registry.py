@@ -12,7 +12,9 @@ from .official import SRC
 # Imported lazily so one adapter's dependencies are not needed to run another.
 REGISTRY = {
     "longmemeval_s": ("longmemeval", "LongMemEvalS"),
+    "locomo": ("locomo", "LoCoMo"),
     "beam": ("beam", "Beam"),
+    "atm_bench": ("atmbench", "ATMBench"),
 }
 
 

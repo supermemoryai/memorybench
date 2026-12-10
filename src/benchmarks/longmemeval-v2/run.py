@@ -35,6 +35,10 @@ def main():
     p.add_argument("--judge", default=None, help="Override evaluator model (defaults to gpt-5.2)")
     p.add_argument("--reader-base-url", default=None, help="Override OpenAI-compatible reader base URL")
     p.add_argument("--reader-api-key-env", default=None, help="Env var name holding the reader API key")
+    p.add_argument("--question-types", default=None, help="Comma-separated question_type filter (e.g. errors-gotchas,procedure)")
+    p.add_argument("--search-limit", type=int, default=10, help="Results per Supermemory search (default: 10)")
+    p.add_argument("--include-related", action="store_true", help="Include Supermemory related memories in search")
+    p.add_argument("--poll-interval", type=float, default=5.0, help="Seconds between Supermemory status polls (default: 5.0)")
     size = p.add_mutually_exclusive_group(required=True)
     size.add_argument("--smoke", action="store_true", help="Two web questions on one trajectory")
     size.add_argument("--limit", type=int, help="First N questions with their complete histories")
@@ -74,17 +78,32 @@ def main():
     inputs.mkdir(exist_ok=True)
     qpath, hpath = inputs / "questions.json", inputs / "haystack.json"
     questions = materialize_runtime_questions(data_root=data_root, domain=args.domain,
-        question_ids=SMOKE_IDS if args.smoke else None, limit=args.limit, output_path=qpath)
+        question_ids=SMOKE_IDS if args.smoke else None, limit=None if args.question_types else args.limit, output_path=qpath)
+    if args.question_types:
+        wanted = {t.strip() for t in args.question_types.split(",") if t.strip()}
+        questions = [q for q in questions if (q.get("question_type") or q.get("category")) in wanted]
+        if args.limit is not None:
+            questions = questions[:args.limit]
+        if not questions:
+            p.error(f"No questions matched --question-types={args.question_types!r}")
+        qpath.write_text(json.dumps(questions, ensure_ascii=False, indent=2))
     stacks = materialize_runtime_haystack(data_root=data_root, tier=args.tier,
         selected_questions=questions, output_path=hpath)
     if args.smoke:
         stacks = {qid: ids[:1] for qid, ids in stacks.items()}
         hpath.write_text(json.dumps(stacks))
     config = inputs / "memory_config.json"
-    config.write_text(json.dumps({"memory_type": "supermemory_cloud", "memory_params": {}}))
+    memory_params = {
+        "search_limit": args.search_limit,
+        "include_related": args.include_related,
+        "poll_interval_seconds": args.poll_interval,
+    }
+    config.write_text(json.dumps({"memory_type": "supermemory_cloud", "memory_params": memory_params}))
     scope = {"domain": args.domain, "tier": args.tier, "smoke": args.smoke,
-             "question_limit": args.limit, "questions": len(questions), "data_revision": DATA_REV,
-             "reader": model, "judge": judge_model, "trajectory_modality": "text"}
+             "question_types": args.question_types, "question_limit": args.limit,
+             "questions": len(questions), "data_revision": DATA_REV,
+             "reader": model, "judge": judge_model, "trajectory_modality": "text",
+             "memory_params": memory_params}
     (args.output / "scope.json").write_text(json.dumps(scope, indent=2))
 
     # The upstream loader eagerly loads the entire 1.2 GB archive. Pass just
