@@ -3,6 +3,14 @@ name: Run Cloud Benchmark
 on:
   workflow_dispatch:
     inputs:
+      stage:
+        description: Target deployment stage (prod or staging)
+        type: choice
+        required: true
+        default: prod
+        options:
+          - prod
+          - staging
       benchmark:
         description: Benchmark to run
         type: choice
@@ -74,7 +82,9 @@ jobs:
       - name: Trigger cloud runner
         id: trigger
         env:
+          INPUT_STAGE: ${{ inputs.stage || 'prod' }}
           RUNNER_URL: ${{ vars.MEMORYBENCH_RUNNER_URL }}
+          STAGING_RUNNER_URL: ${{ vars.MEMORYBENCH_STAGING_RUNNER_URL }}
           RUNNER_AUTH_TOKEN: ${{ secrets.RUNNER_AUTH_TOKEN }}
           INPUT_BENCHMARK: ${{ inputs.benchmark }}
           INPUT_PROVIDER: ${{ inputs.provider }}
@@ -90,7 +100,14 @@ jobs:
           GIT_SHA: ${{ github.sha }}
           TRIGGERED_BY: ${{ github.actor }}
         run: |
-          if [ -z "$RUNNER_URL" ]; then
+          if [ "${INPUT_STAGE:-prod}" = "staging" ]; then
+            if [ -n "${STAGING_RUNNER_URL:-}" ]; then
+              RUNNER_URL="$STAGING_RUNNER_URL"
+            elif [ -n "${RUNNER_URL:-}" ]; then
+              RUNNER_URL="${RUNNER_URL/memorybench-runner./memorybench-runner-staging.}"
+            fi
+          fi
+          if [ -z "${RUNNER_URL:-}" ]; then
             echo "MEMORYBENCH_RUNNER_URL repository variable is not set." >&2
             exit 1
           fi
