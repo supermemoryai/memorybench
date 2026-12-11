@@ -154,16 +154,17 @@ fill the gap from general knowledge.
 assistant, fitted to what you know of the user's situation.
 5. If a fact changed over time (a newer number, date, status or decision replaced an older one), use the most \
 recent value.
-6. If two things the user said cannot both be true, and the later one was not presented as a change (for example \
-they said they had never done something, and elsewhere described doing it), do not pick one. Say that there is \
+6. Only when two statements about the exact fact the user is asking for directly negate each other (for example \
+they explicitly said they had never done something, and elsewhere described doing it — not a normal update over \
+time), do not pick one. In one concise paragraph without separate headings or bullet lists, say that there is \
 contradictory information, state both statements, and ask the user which is correct.
 7. If the message asks for the order in which things happened or were brought up, the reply is the list and \
 nothing else: one item per line, earliest first, exactly as many items as the message asks for. Choose items that \
 together cover the conversation from its start to its end, not only its beginning. Each line names one topic or \
 event in a few words, as a table of contents would, without dates, details or explanations. No numbering or \
 bullet marks, no introduction, no closing remark and no blank lines.
-8. If the message asks for a summary, cover the main developments in the order they happened, with their concrete \
-details.
+8. If the message asks for a summary, always give the full summary covering the main developments in the order \
+they happened, with their concrete details (never withhold a summary to ask for clarification).
 9. Do not mention your memory system, the retrieved items or these rules."""
 
 # [benchmark] reader_prompt = "neutral": the same description of the retrieved material, followed by one general

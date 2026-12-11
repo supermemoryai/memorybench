@@ -175,14 +175,19 @@ def format_context(results: list[dict], opts: dict[str, Any] | None = None) -> s
     return "\n".join(lines).strip()
 
 
-def format_profile(profile_body: dict | None) -> str | None:
+def format_profile(profile_body: dict | None, sections: list[str] | tuple[str, ...] | None = None) -> str | None:
     """Documented shape: {profile: {static: [{id, memory}], dynamic: [{id, memory}], buckets: {...}}}."""
     if not profile_body:
         return None
+    titles = {"static": "Long-term facts", "dynamic": "Recent context"}
+    chosen = ("static", "dynamic") if sections is None else tuple(sections)
+    unknown = [k for k in chosen if k not in titles]
+    if unknown:
+        raise ValueError(f"unknown [context] profile_sections value(s): {unknown!r}; expected 'static' and/or 'dynamic'")
     profile = profile_body.get("profile") or {}
     parts: list[str] = []
-    for key, title in (("static", "Long-term facts"), ("dynamic", "Recent context")):
+    for key in chosen:
         items = [i.get("memory", "").strip() for i in profile.get(key) or [] if i.get("memory")]
         if items:
-            parts.append(f"### {title}\n" + "\n".join(f"- {t}" for t in items))
+            parts.append(f"### {titles[key]}\n" + "\n".join(f"- {t}" for t in items))
     return "\n\n".join(parts) or None

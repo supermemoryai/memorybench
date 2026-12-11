@@ -596,3 +596,28 @@ def test_subset_limit_caps_questions_and_units(toy):
     assert plan["n_questions"] == 2
     assert plan["n_units"] == 1
     assert [u["key"] for u in plan["units"]] == ["alice"]
+
+
+def test_format_profile_section_filter():
+    from protocol.context import format_profile
+
+    body = {
+        "profile": {
+            "static": [{"id": "m1", "memory": "lives in Austin"}],
+            "dynamic": [{"id": "m2", "memory": "visiting NYC"}],
+        }
+    }
+    both = format_profile(body)
+    assert both is not None and "lives in Austin" in both and "visiting NYC" in both
+
+    static_only = format_profile(body, sections=["static"])
+    assert static_only is not None and "lives in Austin" in static_only
+    assert "visiting NYC" not in static_only
+
+    dynamic_only = format_profile(body, sections=["dynamic"])
+    assert dynamic_only is not None and "visiting NYC" in dynamic_only
+    assert "lives in Austin" not in dynamic_only
+
+    with pytest.raises(ValueError, match="profile_sections"):
+        format_profile(body, sections=["bogus"])
+

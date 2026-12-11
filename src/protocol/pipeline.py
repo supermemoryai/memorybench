@@ -792,7 +792,11 @@ class Run:
                     trace["profile"] = {"response": pres.body, "ledger_seq": pres.seq}
                 write_json(path, trace)
             results = (trace["search"]["response"] or {}).get("results") or []
-            profile_text = format_profile(trace["profile"]["response"]) if "profile" in trace else None
+            profile_text = (
+                format_profile(trace["profile"]["response"], sections=ctx_opts.get("profile_sections"))
+                if "profile" in trace
+                else None
+            )
             context = format_context(results, ctx_opts)
             trace["context"] = context
             areq = self.bench.answer_request(q, context, profile_text)

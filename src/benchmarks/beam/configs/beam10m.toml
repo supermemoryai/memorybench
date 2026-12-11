@@ -33,13 +33,17 @@ max_reposts = 3
 [ingest.body]
 dreaming = "instant"
 
+[recall]
+profile = true
+
 [search]
 searchMode = "hybrid"
-limit = 30
+limit = 60
 include = { related = true }
 
 [context]
 order = "rank"
+profile_sections = ["static"]
 
 [answer]
 concurrency = 16
