@@ -72,6 +72,7 @@ export async function listQuestionsCommand(args: string[]): Promise<void> {
     await benchmark.load()
   } catch (e: any) {
     console.error(`Failed to load benchmark: ${e.message}`)
+    process.exitCode = 1
     return
   }
 

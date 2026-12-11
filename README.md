@@ -43,6 +43,13 @@ bun run src/index.ts run -p supermemory -b locomo
 
 ## Configuration
 
+ConvoMem uses six files from [Salesforce's dataset](https://huggingface.co/datasets/Salesforce/ConvoMem/tree/e3e9b39115b02346824c70d349350de738f8be41/core_benchmark/pre_mixed_testcases).
+The first load needs network access and a cache filesystem that supports hard links.
+Later runs can use the cache offline. Validation checks row structure, category order and counts.
+If MemoryBench reports an invalid `data/benchmarks/convomem/convomem_data.json`, move the file
+aside before downloading again and use a new run ID. Keep the original cache with any historical
+runs because their question IDs depend on row order.
+
 ```bash
 # Providers (at least one)
 SUPERMEMORY_API_KEY=

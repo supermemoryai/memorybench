@@ -83,10 +83,11 @@ export async function handleBenchmarksRoutes(req: Request, url: URL): Promise<Re
   // GET /api/benchmarks/:name/questions - Preview benchmark questions
   const questionsMatch = pathname.match(/^\/api\/benchmarks\/([^/]+)\/questions$/)
   if (method === "GET" && questionsMatch) {
-    const benchmarkName = questionsMatch[1]
+    const benchmarkName = getAvailableBenchmarks().find((name) => name === questionsMatch[1])
+    if (!benchmarkName) return json({ error: `Benchmark not found: ${questionsMatch[1]}` }, 404)
 
     try {
-      const benchmark = createBenchmark(benchmarkName as any)
+      const benchmark = createBenchmark(benchmarkName)
       await benchmark.load()
       const questions = benchmark.getQuestions()
 
@@ -123,8 +124,9 @@ export async function handleBenchmarksRoutes(req: Request, url: URL): Promise<Re
           totalPages: Math.ceil(total / limit),
         },
       })
-    } catch (e) {
-      return json({ error: `Benchmark not found: ${benchmarkName}` }, 404)
+    } catch (error) {
+      console.error(`Failed to load ${benchmarkName}`, error)
+      return json({ error: `Failed to load ${benchmarkName}. Check the server logs.` }, 500)
     }
   }
 

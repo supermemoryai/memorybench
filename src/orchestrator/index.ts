@@ -21,6 +21,9 @@ import { commandLineSettings, selectionOf } from "./settings"
 import { type Config, manifestPath, readJson, resultPath } from "../protocol/files"
 import { existsSync } from "fs"
 
+// A dataset failure can precede replacement of a saved run. Callers must leave it intact.
+export class BenchmarkLoadError extends Error {}
+
 export interface OrchestratorOptions {
   provider: ProviderName
   benchmark: BenchmarkName
@@ -122,25 +125,39 @@ export class Orchestrator {
       logger.info(`No sampling or limit provided`)
     }
 
-    if (force && this.checkpointManager.exists(runId)) {
+    const benchmark = createBenchmark(benchmarkName)
+    const replacing = force && this.checkpointManager.exists(runId)
+    const runDir = this.checkpointManager.getRunPath(runId)
+    // A forced replacement starts with its own settings, even while the old run still exists.
+    const recorded: Config | undefined =
+      !replacing && existsSync(manifestPath(runDir))
+        ? readJson(manifestPath(runDir)).config
+        : undefined
+    const given = options.settings ?? recorded
+    const loadDataset = async () => {
+      if (given) await benchmark.load({ protocol: selectionOf(given) })
+      else
+        await benchmark.load(
+          options.benchmarkSettings ? { benchmarkSettings: options.benchmarkSettings } : undefined
+        )
+    }
+    if (replacing) {
+      // A failed download must leave the previous checkpoint and report usable.
+      try {
+        await loadDataset()
+      } catch (cause) {
+        throw new BenchmarkLoadError(`Failed to load ${benchmarkName}: ${cause}`, { cause })
+      }
       this.checkpointManager.delete(runId)
       logger.info("Cleared existing checkpoint (--force)")
     }
 
-    let checkpoint!: RunCheckpoint
+    let checkpoint: RunCheckpoint
     let effectiveLimit: number | undefined
     let targetQuestionIds: string[] | undefined
-    let isNewRun = false
+    const isNewRun = !this.checkpointManager.exists(runId)
 
-    const runDir = this.checkpointManager.getRunPath(runId)
-    // A run made with a settings file is continued with the settings it recorded
-    const recorded: Config | undefined = existsSync(manifestPath(runDir))
-      ? readJson(manifestPath(runDir)).config
-      : undefined
-    const given = options.settings ?? recorded
-
-    if (!this.checkpointManager.exists(runId)) {
-      isNewRun = true
+    if (isNewRun) {
       checkpoint = this.checkpointManager.create(
         runId,
         providerName,
@@ -150,12 +167,17 @@ export class Orchestrator {
         {
           limit,
           sampling,
+          targetQuestionIds: questionIds,
           concurrency,
           status: "initializing",
           providerConfig: options.providerConfig,
         }
       )
       logger.info("Created checkpoint (initializing)")
+    } else {
+      const saved = this.checkpointManager.load(runId)
+      if (!saved) throw new Error(`Cannot load existing checkpoint for run ${runId}`)
+      checkpoint = saved
     }
 
     // A new run under a protocol that cannot be set up (a missing key, a missing pinned file, a store that is
@@ -168,14 +190,22 @@ export class Orchestrator {
       throw exc
     }
 
-    const benchmark = createBenchmark(benchmarkName)
-    if (given) await benchmark.load({ protocol: selectionOf(given) }).catch(abandon)
-    else
-      await benchmark
-        .load(
-          options.benchmarkSettings ? { benchmarkSettings: options.benchmarkSettings } : undefined
-        )
-        .catch(abandon)
+    const retrySetup =
+      benchmarkName === "convomem" &&
+      (checkpoint.status === "initializing" || checkpoint.status === "failed") &&
+      Object.keys(checkpoint.questions).length === 0
+    if (!replacing) {
+      try {
+        await loadDataset()
+      } catch (cause) {
+        if (benchmarkName !== "convomem") return abandon(cause)
+        if (retrySetup) {
+          this.checkpointManager.updateStatus(checkpoint, "failed")
+          await this.checkpointManager.flush(runId)
+        }
+        throw new BenchmarkLoadError(`Failed to load ${benchmarkName}: ${cause}`, { cause })
+      }
+    }
     const allQuestions = benchmark.getQuestions()
 
     // The benchmark's protocol form is loaded: because the run has settings, or because it has no other form
@@ -193,9 +223,7 @@ export class Orchestrator {
       await abandon(exc)
     }
 
-    if (this.checkpointManager.exists(runId) && !isNewRun) {
-      checkpoint = this.checkpointManager.load(runId)!
-
+    if (!isNewRun && !retrySetup) {
       effectiveLimit = checkpoint.limit
       targetQuestionIds = checkpoint.targetQuestionIds
 
@@ -262,10 +290,9 @@ export class Orchestrator {
       protocol?.open(targetQuestionIds, Boolean(options.settings))
       this.checkpointManager.updateStatus(checkpoint, "running")
     } else {
-      logger.info(
-        `New run path: isNewRun=${isNewRun}, sampling=${JSON.stringify(sampling)}, limit=${limit}`
-      )
-      effectiveLimit = limit
+      effectiveLimit = checkpoint.limit
+      const questionIds = checkpoint.targetQuestionIds
+      const sampling = checkpoint.sampling
 
       if (questionIds && questionIds.length > 0) {
         logger.info(`Using explicit questionIds: ${questionIds.length} questions`)
@@ -273,7 +300,6 @@ export class Orchestrator {
       } else if (sampling) {
         logger.info(`Using sampling mode: ${sampling.mode}`)
         targetQuestionIds = selectQuestionsBySampling(allQuestions, sampling)
-        checkpoint.sampling = sampling
         logger.info(
           `Sampling selected ${targetQuestionIds.length} questions from ${allQuestions.length} total`
         )
