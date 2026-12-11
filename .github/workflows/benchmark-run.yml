@@ -65,6 +65,10 @@ on:
         description: Poll until completion (use for short smoke runs; leave false for multi-hour runs)
         type: boolean
         default: false
+      status_only:
+        description: Read-only status/scores/logs check for run_id (never starts or restarts a run)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -93,6 +97,7 @@ jobs:
           INPUT_BENCHMARK_CONFIG: ${{ inputs.benchmark_config }}
           INPUT_FORCE: ${{ inputs.force }}
           INPUT_WAIT: ${{ inputs.wait }}
+          INPUT_STATUS_ONLY: ${{ inputs.status_only }}
           GIT_SHA: ${{ github.sha }}
           TRIGGERED_BY: ${{ github.actor }}
         run: |
@@ -114,6 +119,26 @@ jobs:
 
           BASE_URL="${RUNNER_URL%/}"
           RUN_ID="$INPUT_RUN_ID"
+
+          if [ "${INPUT_STATUS_ONLY:-false}" = "true" ]; then
+            if [ -z "$RUN_ID" ]; then
+              echo "run_id is required when status_only=true" >&2
+              exit 1
+            fi
+            echo "=== GET $BASE_URL/runs/$RUN_ID ==="
+            curl -fsS "$BASE_URL/runs/$RUN_ID" \
+              -H "Authorization: Bearer $RUNNER_AUTH_TOKEN" | python3 -m json.tool
+            echo ""
+            echo "=== GET $BASE_URL/reports/$RUN_ID/summary.json (if present) ==="
+            curl -sS "$BASE_URL/reports/$RUN_ID/summary.json" \
+              -H "Authorization: Bearer $RUNNER_AUTH_TOKEN" || true
+            echo ""
+            echo "=== GET $BASE_URL/runs/$RUN_ID/logs (tail) ==="
+            curl -sS "$BASE_URL/runs/$RUN_ID/logs" \
+              -H "Authorization: Bearer $RUNNER_AUTH_TOKEN" | tail -n 80 || true
+            exit 0
+          fi
+
           if [ -z "$RUN_ID" ]; then
             TS="$(date -u +%Y%m%d-%H%M%S)"
             SHORT_SHA="$(echo "$GIT_SHA" | cut -c1-7)"
