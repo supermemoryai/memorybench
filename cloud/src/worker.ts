@@ -14,7 +14,7 @@ export type WorkerEnv = Cloudflare.InferEnv<typeof App>
 const SAFE_RUN_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/
 const ACTIVE_STATUSES = new Set<RunStatus>(["starting", "fetching", "running", "verifying"])
 const HEARTBEAT_SECONDS = 60
-const DEFAULT_MAX_RETRIES = 5
+const DEFAULT_MAX_RETRIES = 50
 
 const SECRET_ENV_KEYS = [
   "SUPERMEMORY_API_KEY",
@@ -419,7 +419,7 @@ export default {
         return Response.json(
           {
             error:
-              "For BEAM cloud runs, pass one tier preset (beam100k, beam500k, or beam1m) so each tier runs in its own isolated container",
+              "For BEAM cloud runs, pass one tier preset (beam100k, beam500k, beam1m, or beam10m) so each tier runs in its own isolated container",
           },
           { status: 400 }
         )

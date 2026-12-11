@@ -1,0 +1,13 @@
+# Direct dependencies of the Python protocol runner (installed via `pip install -e .`
+# or `pip install -r src/protocol/requirements.txt`).
+httpx>=0.27
+anthropic>=2.10       # official SDK, used when a run names a Claude reader
+nltk>=3.9             # PorterStemmer, required by LoCoMo's official F1 normalisation
+regex>=2024.0         # imported by LoCoMo's official evaluation.py
+requests>=2.31        # imported by ATM-Bench's official evaluate_qa.py
+tqdm>=4.66            # imported by LoCoMo's official evaluation_stats.py
+scipy>=1.13           # kendalltau, required by BEAM's official event-ordering metric
+numpy>=1.26
+json_repair==0.44.1   # BEAM's official evaluator falls back to it for malformed judge JSON
+requests>=2.31        # imported by ATM-Bench's official evaluator
+# Tests: pytest>=8. BEAM's official report script (its parity test is skipped without them): pandas, openpyxl.

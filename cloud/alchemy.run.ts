@@ -40,7 +40,7 @@ export const App = Cloudflare.Worker(
     const customDomain = yield* optionalString("MEMORYBENCH_DOMAIN")
     const instanceType = yield* optionalString(
       "MEMORYBENCH_CONTAINER_INSTANCE_TYPE",
-      stage === "prod" ? "standard-2" : "standard-1"
+      "standard-2"
     )
     const maxInstancesRaw = yield* optionalString("MEMORYBENCH_MAX_INSTANCES", "10")
     const maxInstances = Math.max(1, Number(maxInstancesRaw) || 10)

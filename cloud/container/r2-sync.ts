@@ -1,4 +1,15 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs"
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from "fs"
 import { dirname, join, relative, resolve, sep } from "path"
 import type { RunProgress } from "../src/types.ts"
 
@@ -7,12 +18,23 @@ export interface SyncClientConfig {
   internalSecret: string
   runId: string
   fetchImpl?: typeof fetch
+  chunkMaxBytes?: number
 }
 
 export interface FileStamp {
   size: number
   mtimeMs: number
 }
+
+interface AppendSyncState {
+  syncedBytes: number
+  nextChunk: number
+}
+
+const DEFAULT_CHUNK_MAX_BYTES = 16 * 1024 * 1024
+const APPEND_ONLY_FILES = new Set(["ledger.jsonl"])
+const CHUNK_DIR_SUFFIX = ".chunks"
+const CHUNK_PATH_RE = /^(.+)\.chunks\/(\d+)\.part$/
 
 function contentTypeFor(relPath: string): string {
   if (relPath.endsWith(".html")) return "text/html; charset=utf-8"
@@ -57,13 +79,16 @@ export class R2RunSyncClient {
   private readonly baseUrl: string
   private readonly headers: Record<string, string>
   private readonly fetchFn: typeof fetch
+  private readonly chunkMaxBytes: number
   private readonly uploaded = new Map<string, FileStamp>()
+  private readonly appendState = new Map<string, AppendSyncState>()
 
   constructor(config: SyncClientConfig) {
     const origin = config.callbackOrigin.replace(/\/+$/, "")
     this.baseUrl = `${origin}/internal/runs/${encodeURIComponent(config.runId)}`
     this.headers = { "x-internal-secret": config.internalSecret }
     this.fetchFn = config.fetchImpl ?? fetch
+    this.chunkMaxBytes = config.chunkMaxBytes ?? DEFAULT_CHUNK_MAX_BYTES
   }
 
   // Pulls previously synced run artifacts from R2 so restarts resume from checkpoint.
@@ -77,9 +102,58 @@ export class R2RunSyncClient {
     const files = body.files ?? []
     mkdirSync(runDir, { recursive: true })
     const rootResolved = resolve(runDir)
-    let restored = 0
+
+    const chunkGroups = new Map<string, { num: number; relPath: string }[]>()
+    const regularFiles: string[] = []
     for (const relPath of files) {
       if (!isSafeRelPath(relPath) || CONTROL_FILES.has(relPath)) continue
+      const match = relPath.match(CHUNK_PATH_RE)
+      if (match) {
+        const base = match[1]
+        const num = Number(match[2])
+        if (isSafeRelPath(base) && Number.isFinite(num)) {
+          const group = chunkGroups.get(base) ?? []
+          group.push({ num, relPath })
+          chunkGroups.set(base, group)
+        }
+        continue
+      }
+      regularFiles.push(relPath)
+    }
+
+    let restored = 0
+    for (const [baseRelPath, chunks] of chunkGroups) {
+      const target = resolve(rootResolved, baseRelPath)
+      if (!target.startsWith(rootResolved + sep)) continue
+      chunks.sort((a, b) => a.num - b.num)
+      mkdirSync(dirname(target), { recursive: true })
+      let totalBytes = 0
+      let maxNum = 0
+      const fd = openSync(target, "w")
+      try {
+        for (const chunk of chunks) {
+          const chunkRes = await this.fetchFn(`${this.baseUrl}/files/${encodeURI(chunk.relPath)}`, {
+            headers: this.headers,
+          })
+          if (!chunkRes.ok) {
+            throw new Error(`R2 chunk restore failed for ${chunk.relPath} (${chunkRes.status})`)
+          }
+          const bytes = new Uint8Array(await chunkRes.arrayBuffer())
+          if (bytes.length > 0) {
+            writeSync(fd, bytes)
+            totalBytes += bytes.length
+          }
+          if (chunk.num > maxNum) maxNum = chunk.num
+        }
+      } finally {
+        closeSync(fd)
+      }
+      this.appendState.set(baseRelPath, { syncedBytes: totalBytes, nextChunk: maxNum + 1 })
+      restored++
+    }
+
+    for (const relPath of regularFiles) {
+      if (chunkGroups.has(relPath)) continue
       const target = resolve(rootResolved, relPath)
       if (!target.startsWith(rootResolved + sep)) continue
       const fileRes = await this.fetchFn(`${this.baseUrl}/files/${encodeURI(relPath)}`, {
@@ -90,10 +164,52 @@ export class R2RunSyncClient {
       mkdirSync(dirname(target), { recursive: true })
       writeFileSync(target, bytes)
       const st = statSync(target)
-      this.uploaded.set(relPath, { size: st.size, mtimeMs: st.mtimeMs })
+      if (APPEND_ONLY_FILES.has(relPath)) {
+        this.appendState.set(relPath, { syncedBytes: st.size, nextChunk: 1 })
+      } else {
+        this.uploaded.set(relPath, { size: st.size, mtimeMs: st.mtimeMs })
+      }
       restored++
     }
     return restored
+  }
+
+  private async syncAppendOnlyFile(fullPath: string, relPath: string, size: number): Promise<number> {
+    let state = this.appendState.get(relPath) ?? { syncedBytes: 0, nextChunk: 1 }
+    if (size === state.syncedBytes) return 0
+    if (size < state.syncedBytes) {
+      state = { syncedBytes: 0, nextChunk: 1 }
+    }
+    let uploadedChunks = 0
+    const fd = openSync(fullPath, "r")
+    try {
+      while (state.syncedBytes < size) {
+        const len = Math.min(this.chunkMaxBytes, size - state.syncedBytes)
+        const buf = Buffer.allocUnsafe(len)
+        const bytesRead = readSync(fd, buf, 0, len, state.syncedBytes)
+        if (bytesRead <= 0) break
+        const slice = bytesRead === len ? buf : buf.subarray(0, bytesRead)
+        const chunkRel = `${relPath}${CHUNK_DIR_SUFFIX}/${String(state.nextChunk).padStart(6, "0")}.part`
+        const res = await this.fetchFn(`${this.baseUrl}/files/${encodeURI(chunkRel)}`, {
+          method: "PUT",
+          headers: {
+            ...this.headers,
+            "content-type": "application/octet-stream",
+          },
+          body: slice,
+        })
+        if (!res.ok) {
+          throw new Error(`R2 upload failed for ${chunkRel} (${res.status}): ${await res.text()}`)
+        }
+        state.syncedBytes += bytesRead
+        state.nextChunk += 1
+        uploadedChunks++
+      }
+    } finally {
+      closeSync(fd)
+    }
+    this.appendState.set(relPath, state)
+    return uploadedChunks
   }
 
   // Uploads any new or modified files in runDir to R2 via the Worker proxy.
@@ -103,8 +219,12 @@ export class R2RunSyncClient {
     let uploadedCount = 0
     for (const fullPath of files) {
       const relPath = relative(runDir, fullPath).split(sep).join("/")
-      if (!isSafeRelPath(relPath)) continue
+      if (!isSafeRelPath(relPath) || CHUNK_PATH_RE.test(relPath)) continue
       const st = statSync(fullPath)
+      if (APPEND_ONLY_FILES.has(relPath)) {
+        uploadedCount += await this.syncAppendOnlyFile(fullPath, relPath, st.size)
+        continue
+      }
       const prev = this.uploaded.get(relPath)
       if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs) continue
 
