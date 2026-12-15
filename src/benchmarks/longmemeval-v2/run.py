@@ -17,12 +17,36 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 
 DATA_REV = "f152293e235517d504809563c833d7190b8c713b"
 SMOKE_IDS = ["00aa905a", "0574c69a"]  # multiple choice and a screenshot with an LLM grader
+
+
+def reader_options(model, base_url):
+    # Upstream switches to legacy max_tokens whenever --base-url is present.
+    options = []
+    if base_url and base_url.rstrip("/") != "https://api.openai.com/v1":
+        options += ["--base-url", base_url]
+    if not model.lower().startswith(("gpt-5", "o1", "o3", "o4")):
+        options += ["--temperature", "0.6", "--top-p", "0.95"]
+    if model.lower().endswith("qwen3.5-9b"):
+        options += ["--top-k", "20"]
+    return options
+
+
+def check_answers(output, questions):
+    rows = []
+    with (output / "per_question.jsonl").open() as source:
+        for line in source:
+            row = json.loads(line)
+            if not (row.get("response_raw") or "").strip():
+                raise RuntimeError(f"Empty reader response for {row['question_id']}. Check model settings and provider errors.")
+            rows.append(row["question_id"])
+    if not rows or sorted(rows) != sorted(str(q["id"]) for q in questions):
+        raise RuntimeError("Reader output does not cover the selected questions")
 
 
 def main():
@@ -63,10 +87,10 @@ def main():
         if not os.environ.get(key):
             p.error(f"Missing {key}")
 
+    import cloud_memory  # noqa: F401 - register the backend with the upstream harness
     from data.public_data import materialize_runtime_haystack, materialize_runtime_questions
     from evaluation import harness
     from huggingface_hub import snapshot_download
-    import cloud_memory  # noqa: F401 - register the backend with the upstream harness
 
     data_root = Path(snapshot_download(
         repo_id="xiaowu0162/longmemeval-v2", repo_type="dataset", revision=DATA_REV,
@@ -124,13 +148,12 @@ def main():
         sys.argv = ["evaluation.harness", "--domain", args.domain, "--questions-path", str(qpath),
                     "--haystack-path", str(hpath), "--trajectories-path", str(traj),
                     "--memory-config-path", str(config), "--output-dir", str(args.output),
-                    "--model", model, "--base-url", reader_url, "--api-key-env", reader_key,
+                    "--model", model, "--api-key-env", reader_key,
                     "--evaluator-model", judge_model, "--evaluator-reasoning-effort", "medium",
-                    "--reader-max-concurrent-requests", "16", "--temperature", "0.6", "--top-p", "0.95"]
-        if model.lower().endswith("qwen3.5-9b"):
-            sys.argv += ["--top-k", "20"]
+                    "--reader-max-concurrent-requests", "16", *reader_options(model, reader_url)]
         harness.main()
 
+    check_answers(args.output, questions)
     metrics_path = args.output / "aggregated_metrics.json"
     if metrics_path.exists():
         metrics = json.loads(metrics_path.read_text())

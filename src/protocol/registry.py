@@ -14,7 +14,7 @@ REGISTRY = {
     "longmemeval_s": ("longmemeval", "LongMemEvalS"),
     "locomo": ("locomo", "LoCoMo"),
     "beam": ("beam", "Beam"),
-    "atm_bench": ("atmbench", "ATMBench"),
+    "atm_bench": ("atmbench", "AtmBench"),
 }
 
 

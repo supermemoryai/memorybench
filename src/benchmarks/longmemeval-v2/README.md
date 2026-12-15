@@ -4,6 +4,8 @@ MemoryBench registers a Supermemory Cloud backend (`cloud_memory.py`) with the [
 
 The backend indexes trajectory goals, outcomes, actions, URLs, thoughts, and accessibility trees as text, searches by question text, and returns ranked hybrid search results (`--search-limit`, default `10`; `--include-related` optional). Trajectory screenshots are excluded from the index. Each backend instance gets a fresh Cloud namespace; the upstream harness shares it across questions with a common ordered history and builds independent instances for questions with different histories. Transient `408`/`429`/`5xx` and transport errors are retried with `Retry-After` / exponential backoff.
 
+Each chunk has a stable ID within its history. The reader receives linked memories when you enable `--include-related`. Direct OpenAI readers use `max_completion_tokens`. GPT-5 and o-series readers use their default sampling settings. Any empty reader response fails the run, including full runs.
+
 ## Run on the Cloud Runner
 
 Trigger **Actions → Run Cloud Benchmark** with `benchmark=longmemeval-v2`, `provider=supermemory`, and `preset=smoke` (or leave `preset` empty and set `limit` / `benchmark_config`):

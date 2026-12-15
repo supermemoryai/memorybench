@@ -70,6 +70,7 @@ class CloudMemory(Memory):
         pending = []
         for start in range(0, max(len(text), 1), 32000):
             result = self._request_json("POST", "document", json={
+                "id": f"{trajectory['id']}-{start}",
                 "content": header + "\n" + text[start:start + 32000],
                 "metadata": {"trajectoryId": trajectory["id"], "offset": start},
                 "dreaming": "instant",
@@ -98,10 +99,21 @@ class CloudMemory(Memory):
             body["include"] = {"related": True}
         results = self._request_json("POST", "search", json=body)["results"]
         evidence = []
-        for hit in results:
+        seen = set()
+
+        def add(hit):
             text = hit.get("memory") or hit.get("chunk")
-            if isinstance(text, str) and text.strip():
+            if isinstance(text, str) and text.strip() and (not self.include_related or text not in seen):
                 evidence.append({"type": "text", "value": text})
+                seen.add(text)
+
+        for hit in results:
+            add(hit)
+            if self.include_related:
+                related = (hit.get("included") or {}).get("related") or {}
+                for group in ("parents", "children", "siblings"):
+                    for item in related.get(group) or []:
+                        add(item)
         return evidence
 
     def post_query_hook(self, **kwargs):

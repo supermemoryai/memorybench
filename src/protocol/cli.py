@@ -51,8 +51,8 @@ def resolve_config_path(config: str | None, benchmark: str | None, preset: str |
             raise SystemExit("DolphinBench uses its upstream driver: python src/benchmarks/dolphinbench/mb_run.py --help")
         raise SystemExit(f"unknown benchmark {benchmark!r}; run `memorybench list` to see available benchmarks")
     if preset and preset != "published":
-        return official.ROOT / "src" / "benchmarks" / folder / "configs" / f"{preset}.toml"
-    return official.ROOT / DEFAULT_CONFIGS[key]
+        return official.REPO / "src" / "benchmarks" / folder / "configs" / f"{preset}.toml"
+    return official.REPO / DEFAULT_CONFIGS[key]
 
 
 def load_config(path: Path, run_id: str | None) -> dict:
@@ -77,18 +77,18 @@ def cmd_list(_args) -> int:
     return 0
 
 
-def cmd_longmemeval_v2(args) -> int:
+def cmd_longmemeval_v2(extra: list[str]) -> int:
     script = official.SRC / "benchmarks" / "longmemeval-v2" / "run.py"
     uv = shutil.which("uv")
-    cmd = [uv, "run", "--script", str(script), *args.extra] if uv else [sys.executable, str(script), *args.extra]
+    cmd = [uv, "run", "--script", str(script), *extra] if uv else [sys.executable, str(script), *extra]
     return subprocess.call(cmd)
 
 
-def cmd_dolphinbench(args) -> int:
+def cmd_dolphinbench(extra: list[str]) -> int:
     script = official.SRC / "benchmarks" / "dolphinbench" / "mb_run.py"
-    venv_py = official.ROOT / "data" / "dolphinbench" / ".venv" / "bin" / "python"
+    venv_py = official.REPO / "data" / "dolphinbench" / ".venv" / "bin" / "python"
     py = str(venv_py) if venv_py.exists() else sys.executable
-    return subprocess.call([py, str(script), *args.extra])
+    return subprocess.call([py, str(script), *extra])
 
 
 def cmd_fetch(args) -> int:
@@ -100,6 +100,9 @@ def cmd_fetch(args) -> int:
 def cmd_run(args) -> int:
     cfg_path = resolve_config_path(args.config, args.benchmark, args.preset)
     cfg = load_config(cfg_path, args.run_id)
+    if args.namespace_suffix:
+        run_cfg = cfg["run"]
+        run_cfg["namespace_prefix"] = run_cfg.get("namespace_prefix", "memorybench") + "-" + args.namespace_suffix
     if args.benchmark_config:
         cfg.setdefault("benchmark", {}).update(json.loads(args.benchmark_config))
     if args.limit is not None:
@@ -180,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--preset", help="preset config name (e.g. published, beam100k, beam1m, beam10m)")
     r.add_argument("-r", "--run-id", help="run identifier (also used for checkpoint resume)")
     r.add_argument("--runs-dir", default=str(official.RUNS), help="where run directories go (default: data/protocol/runs)")
+    r.add_argument("--namespace-suffix", help="isolate a fresh Cloud run with a reused ID")
     r.add_argument("--stage", default="all", help=f"'all' or a comma list of: {', '.join(STAGES)}")
     r.add_argument("--limit", type=int, help="cap total questions (smoke tests)")
     r.add_argument("--benchmark-config", help="JSON overrides merged into [benchmark]")
@@ -205,13 +209,14 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--show", type=int, default=8, help="number of changed questions to print per direction")
     c.set_defaults(fn=cmd_compare)
 
-    lme2 = sub.add_parser("longmemeval-v2", help="run LongMemEval-V2 via its pinned upstream harness")
-    lme2.add_argument("extra", nargs=argparse.REMAINDER)
-    lme2.set_defaults(fn=cmd_longmemeval_v2)
-
-    db = sub.add_parser("dolphinbench", help="run DolphinBench via its pinned upstream driver")
-    db.add_argument("extra", nargs=argparse.REMAINDER)
-    db.set_defaults(fn=cmd_dolphinbench)
+    # Dispatch before argparse consumes flags owned by the upstream CLIs.
+    argv = sys.argv[1:] if argv is None else argv
+    sub.add_parser("longmemeval-v2", help="run the pinned official V2 harness")
+    sub.add_parser("dolphinbench", help="run DolphinBench via its pinned upstream driver")
+    if argv and argv[0] == "longmemeval-v2":
+        return cmd_longmemeval_v2(argv[1:])
+    if argv and argv[0] == "dolphinbench":
+        return cmd_dolphinbench(argv[1:])
 
     args = p.parse_args(argv)
     return args.fn(args)
