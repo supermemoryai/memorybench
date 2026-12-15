@@ -23,7 +23,8 @@ const PYTHON_PROTOCOL_BENCHMARKS = new Set(["beam", "longmemeval", "locomo", "at
 function normalizeBenchmarkName(name: string): string {
   const lower = name.trim().toLowerCase()
   if (lower === "longmemeval_s" || lower === "longmemeval_m") return "longmemeval"
-  if (lower === "longmemeval_v2" || lower === "lme-v2" || lower === "lme_v2") return "longmemeval-v2"
+  if (lower === "longmemeval_v2" || lower === "lme-v2" || lower === "lme_v2")
+    return "longmemeval-v2"
   if (lower === "atm_bench") return "atmbench"
   return lower
 }
@@ -191,7 +192,7 @@ interface SubprocessResult {
 
 export function createContainerApp(options: ContainerServerOptions = {}) {
   const repoRoot = resolve(options.repoRoot ?? process.cwd())
-  const runsDir = resolve(options.runsDir ?? join(repoRoot, "data", "runs"))
+  const runsRoot = resolve(options.runsDir ?? join(repoRoot, "data", "runs"))
   const syncIntervalMs = options.syncIntervalMs ?? DEFAULT_SYNC_INTERVAL_MS
   const gitSha = options.gitSha ?? process.env.MEMORYBENCH_GIT_SHA ?? "dev"
   const pythonBin = options.pythonBin ?? process.env.PROTOCOL_PYTHON ?? "python3"
@@ -297,6 +298,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         }
         const uploaded = await activeSync!.syncRunDir(activeRunDir!)
         progress!.syncedFiles += uploaded
+        progress!.checkpointAdvanced = activeSync!.checkpointAdvanced
         progress!.lastSyncAt = new Date().toISOString()
         progress!.updatedAt = progress!.lastSyncAt
         await activeSync!.uploadStatus(progress!)
@@ -314,16 +316,18 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
 
   async function executeRun(payload: ContainerStartPayload): Promise<void> {
     const { request, callbackOrigin, internalSecret, runtimeEnv } = payload
+    const runsDir = payload.generation ? join(runsRoot, "reruns", payload.generation) : runsRoot
     const runDir = join(runsDir, request.runId)
     const logPath = join(runDir, "runner.log")
     const sync = new R2RunSyncClient({
       callbackOrigin,
       internalSecret,
       runId: request.runId,
+      generation: payload.generation,
       fetchImpl: options.fetchImpl,
     })
 
-    activeSync = sync
+    activeSync = null // never upload a partial restore over a valid checkpoint
     activeRunDir = runDir
     cancelRequested = false
     mkdirSync(runDir, { recursive: true })
@@ -359,6 +363,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         appendLog(`[cloud] restored ${restored} file(s) from R2`, logPath)
       }
 
+      activeSync = sync
       const resolvedBenchmark = normalizeBenchmarkName(
         request.benchmark || inferBenchmarkFromConfig(request.config, repoRoot)
       )
@@ -427,6 +432,7 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         result = await runSubprocess([lmev2PythonBin, ...lmev2Args], childEnv, logPath, true)
       } else {
         const pyArgs = buildPythonRunCliArgs(request, runsDir, repoRoot)
+        if (payload.generation) pyArgs.push("--namespace-suffix", payload.generation.slice(0, 12))
         appendLog(`[cloud] running: ${pythonBin} ${pyArgs.join(" ")}`, logPath)
         result = await runPythonSubprocess(pyArgs, childEnv, logPath, true)
       }
@@ -485,7 +491,10 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         }
       }
 
-      if (existsSync(join(runDir, "manifest.json"))) {
+      if (usePython && !existsSync(join(runDir, "manifest.json"))) {
+        throw new Error("Protocol run did not produce a manifest")
+      }
+      if (usePython) {
         progress.status = "verifying"
         progress.updatedAt = new Date().toISOString()
         await sync.uploadStatus(progress)
@@ -519,12 +528,27 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
         }
         progress.verification = verification
         writeFileSync(join(runDir, "verification.json"), JSON.stringify(verification, null, 2))
+        if (!verification.verifyOk || !verification.auditOk || !verification.reportGenerated) {
+          throw new Error(
+            "Protocol checks failed (verify=" +
+              verifyRes.exitCode +
+              ", audit=" +
+              auditRes.exitCode +
+              ", report=" +
+              reportRes.exitCode +
+              "). See verification.json and runner.log."
+          )
+        }
       }
 
+      // Publish completion only after all artifacts have reached storage.
+      if (syncInFlight) await syncInFlight
+      progress.syncedFiles += await sync.syncRunDir(runDir)
+      progress.lastSyncAt = new Date().toISOString()
       progress.status = "completed"
       progress.finishedAt = new Date().toISOString()
       progress.updatedAt = progress.finishedAt
-      await flushSync(true)
+      await sync.uploadStatus(progress)
     } catch (err) {
       if (syncTimer) {
         clearInterval(syncTimer)
@@ -588,6 +612,12 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
       const payload = (await req.json()) as ContainerStartPayload
       if (!payload?.request?.runId || !payload?.callbackOrigin || !payload?.internalSecret) {
         return Response.json({ error: "invalid start payload" }, { status: 400 })
+      }
+      if (payload.request.force && !payload.generation) {
+        return Response.json(
+          { error: "forced restart requires a fresh generation" },
+          { status: 400 }
+        )
       }
       if (activeSecret && payload.internalSecret !== activeSecret) {
         return Response.json({ error: "unauthorized" }, { status: 401 })

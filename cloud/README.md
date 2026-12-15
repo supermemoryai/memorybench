@@ -75,8 +75,8 @@ gh workflow run benchmark-run.yml \
 ### Resuming or restarting a run
 
 - **Resume:** Re-run with the exact same `run_id` and `force=false`. The container pulls its last R2 checkpoint (including chunked `ledger.jsonl` segments) and continues where it left off.
-- **Restart from scratch:** Re-run with `force=true`.
-- **Automatic recovery:** If Cloudflare recycles the container mid-run, the Worker's 60-second heartbeat boots a fresh container and resumes from R2 automatically (up to `maxRetries = 50` attempts, designed to survive multi-day runs like BEAM 10M).
+- **Restart from scratch** with `force=true` after the active run ends. The worker assigns fresh storage and namespaces. The same run ID and report URLs now refer to the new attempt.
+- **Automatic recovery:** If Cloudflare recycles the container mid-run, the Worker's 60-second heartbeat boots a fresh container and resumes from R2 automatically until five launches pass without a new ingestion, freeze or question checkpoint. The default total limit is 50 launches. Python errors and failed protocol checks stop the run immediately.
 
 ---
 
@@ -113,7 +113,7 @@ curl -sS -X POST "$RUNNER_URL/runs/<runId>/cancel" \
 
 ## 3. Where Results Live
 
-Every run persists to the retained R2 bucket (`memorybench-runs` in prod, `memorybench-runs-staging` in staging) under `runs/<runId>/`:
+The worker keeps the current run record under `runs/<runId>/record.json`. Forced restarts store artifacts under `reruns/<runId>/<generation>/`. Original runs use the retained R2 bucket (`memorybench-runs` in prod, `memorybench-runs-staging` in staging) under `runs/<runId>/`:
 
 | Path | What it holds |
 |---|---|

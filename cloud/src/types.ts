@@ -29,6 +29,7 @@ export interface RunRequest {
 }
 
 export interface ContainerStartPayload {
+  generation?: string
   request: RunRequest
   callbackOrigin: string
   internalSecret: string
@@ -55,6 +56,7 @@ export interface RunProgress {
   error?: string
   lastSyncAt?: string
   syncedFiles: number
+  checkpointAdvanced?: boolean
   logTail: string[]
   verification?: VerificationSummary
   summary?: Record<string, unknown>
@@ -63,7 +65,9 @@ export interface RunProgress {
 export interface StoredRunRecord {
   request: RunRequest
   status: RunStatus
+  generation?: string
   attempts: number
+  lastProgressAttempt?: number
   maxRetries: number
   createdAt: string
   updatedAt: string

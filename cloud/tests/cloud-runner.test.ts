@@ -14,7 +14,8 @@ import {
   shouldUsePythonProtocolRunner,
   sourcesForBenchmark,
 } from "../container/server.ts"
-import type { ContainerStartPayload, RunProgress } from "../src/types.ts"
+import { artifactPrefix, nextGeneration, recoveryExhausted } from "../src/run-state.ts"
+import type { ContainerStartPayload, RunProgress, StoredRunRecord } from "../src/types.ts"
 
 const tempDirs: string[] = []
 
@@ -46,7 +47,7 @@ function createMockR2Fetch(expectedSecret: string) {
     if (!match) return Response.json({ error: "bad path" }, { status: 400 })
 
     const runId = decodeURIComponent(match[1])
-    const prefix = `runs/${runId}/`
+    const prefix = artifactPrefix(runId, req.headers.get("x-run-generation") ?? undefined)
 
     if (match[2] === "list" && req.method === "GET") {
       const files = [...store.keys()]
@@ -147,10 +148,7 @@ describe("cloud runner Python routing and argument construction", () => {
       resolvePythonConfigPath({ runId: "r3", benchmark: "locomo", preset: "published" }, repoRoot)
     ).toBe("src/benchmarks/locomo/configs/locomo.toml")
     expect(
-      resolvePythonConfigPath(
-        { runId: "r4", benchmark: "atmbench", preset: "published" },
-        repoRoot
-      )
+      resolvePythonConfigPath({ runId: "r4", benchmark: "atmbench", preset: "published" }, repoRoot)
     ).toBe("src/benchmarks/atmbench/configs/atm.toml")
 
     expect(
@@ -413,6 +411,80 @@ describe("R2RunSyncClient", () => {
     expect(readFileSync(join(dstDir, "report", "index.html"), "utf8")).toBe("<html>ok</html>")
   })
 
+  test("a legacy ledger survives two restores and a shorter forced restart uses fresh storage", async () => {
+    const secret = "test-secret"
+    const mock = createMockR2Fetch(secret)
+    const cfg = {
+      runId: "same-id",
+      callbackOrigin: "https://runner.example.com",
+      internalSecret: secret,
+      fetchImpl: mock.fetchImpl,
+      chunkMaxBytes: 3,
+    }
+    mock.store.set("runs/same-id/ledger.jsonl", {
+      body: new TextEncoder().encode("OLD"),
+      contentType: "application/x-ndjson",
+    })
+    const first = new R2RunSyncClient(cfg)
+    const local = makeTempDir("legacy-")
+    await first.restoreRunDir(local)
+    expect(readFileSync(join(local, "ledger.jsonl"), "utf8")).toBe("OLD")
+    writeFileSync(join(local, "ledger.jsonl"), "OLD123456")
+    writeFileSync(join(local, "old.json"), "{}")
+    await first.syncRunDir(local)
+    const restored = makeTempDir("restored-")
+    await new R2RunSyncClient(cfg).restoreRunDir(restored)
+    expect(readFileSync(join(restored, "ledger.jsonl"), "utf8")).toBe("OLD123456")
+
+    const generation = nextGeneration(true)
+    const fresh = makeTempDir("fresh-")
+    writeFileSync(join(fresh, "ledger.jsonl"), "XYZ")
+    await new R2RunSyncClient({ ...cfg, generation }).syncRunDir(fresh)
+    const resume = nextGeneration(false, { generation } as StoredRunRecord)
+    const after = makeTempDir("resumed-")
+    await new R2RunSyncClient({ ...cfg, generation: resume }).restoreRunDir(after)
+    expect(readFileSync(join(after, "ledger.jsonl"), "utf8")).toBe("XYZ")
+    expect(existsSync(join(after, "old.json"))).toBe(false)
+    mock.store.delete("runs/same-id/ledger.jsonl.chunks/000001.part")
+    await expect(new R2RunSyncClient(cfg).restoreRunDir(local)).rejects.toThrow("Missing")
+  })
+
+  test("restarting the same question and polling the same docs do not count as progress", async () => {
+    const mock = createMockR2Fetch("secret")
+    const cfg = {
+      runId: "progress",
+      callbackOrigin: "https://runner.example.com",
+      internalSecret: "secret",
+      fetchImpl: mock.fetchImpl,
+    }
+    const dir = makeTempDir("progress-")
+    mkdirSync(join(dir, "questions"))
+    mkdirSync(join(dir, "ingest"))
+    const question = join(dir, "questions", "q.json")
+    const ingest = join(dir, "ingest", "unit.json")
+    writeFileSync(question, JSON.stringify({ status: "started" }))
+    writeFileSync(ingest, JSON.stringify({ docs: [{ id: 1 }] }))
+    const initial = new R2RunSyncClient(cfg)
+    await initial.syncRunDir(dir)
+    expect(initial.checkpointAdvanced).toBe(true)
+    const resumed = new R2RunSyncClient(cfg)
+    await resumed.restoreRunDir(dir)
+    writeFileSync(question, JSON.stringify({ status: "started", restarts: 2 }))
+    writeFileSync(ingest, JSON.stringify({ docs: [{ id: 1 }], polls: 3 }))
+    await resumed.syncRunDir(dir)
+    expect(resumed.checkpointAdvanced).toBe(false)
+    writeFileSync(question, JSON.stringify({ status: "answered" }))
+    await resumed.syncRunDir(dir)
+    expect(resumed.checkpointAdvanced).toBe(true)
+  })
+
+  test("five stalled launches stop recovery and progress never extends the total cap", () => {
+    const run = { attempts: 5, maxRetries: 50 } as StoredRunRecord
+    expect(recoveryExhausted(run)).toBe(true)
+    expect(recoveryExhausted({ ...run, lastProgressAttempt: 3 })).toBe(false)
+    expect(recoveryExhausted({ ...run, attempts: 50, lastProgressAttempt: 49 })).toBe(true)
+  })
+
   test("syncs append-only ledger.jsonl in bounded chunks and resumes byte offsets after restore", async () => {
     const secret = "test-internal-secret"
     const mock = createMockR2Fetch(secret)
@@ -467,24 +539,27 @@ describe("R2RunSyncClient", () => {
 })
 
 describe("createContainerApp end-to-end", () => {
-  test("restores prior checkpoint, executes a Python BEAM run, verifies/audits/reports in Python, and syncs to R2", async () => {
-    const fakeRepo = makeTempDir("mb-py-repo-")
-    const runsDir = join(fakeRepo, "data", "runs")
-    const beamConfigRel = "src/benchmarks/beam/configs/beam100k.toml"
-    mkdirSync(join(fakeRepo, "src", "benchmarks", "beam", "configs"), { recursive: true })
-    writeFileSync(
-      join(fakeRepo, beamConfigRel),
-      'benchmark = "beam"\n[benchmark]\ntier = "100K"\n',
-      "utf8"
-    )
+  test.each(["none", "verify", "audit", "report"])(
+    "restores and checks a Python BEAM run with failure in %s",
+    async (failure) => {
+      const fakeRepo = makeTempDir("mb-py-repo-")
+      const runsDir = join(fakeRepo, "data", "runs")
+      const beamConfigRel = "src/benchmarks/beam/configs/beam100k.toml"
+      mkdirSync(join(fakeRepo, "src", "benchmarks", "beam", "configs"), { recursive: true })
+      writeFileSync(
+        join(fakeRepo, beamConfigRel),
+        'benchmark = "beam"\n[benchmark]\ntier = "100K"\n',
+        "utf8"
+      )
 
-    const recordedCallsPath = join(fakeRepo, "python-calls.jsonl")
-    const fakePythonPath = join(fakeRepo, "fake-python.sh")
-    writeFileSync(
-      fakePythonPath,
-      `#!/bin/sh
+      const recordedCallsPath = join(fakeRepo, "python-calls.jsonl")
+      const fakePythonPath = join(fakeRepo, "fake-python.sh")
+      writeFileSync(
+        fakePythonPath,
+        `#!/bin/sh
 echo "$*" >> "${recordedCallsPath}"
 sub="$3"
+if [ "$sub" = "${failure}" ]; then exit 1; fi
 if [ "$sub" = "fetch" ]; then
   exit 0
 fi
@@ -510,90 +585,91 @@ if [ "$sub" = "report" ]; then
 fi
 exit 1
 `,
-      { mode: 0o755 }
-    )
+        { mode: 0o755 }
+      )
 
-    const secret = "py-e2e-secret"
-    const mock = createMockR2Fetch(secret)
-    mock.store.set("runs/py-beam-1/checkpoint.json", {
-      body: new TextEncoder().encode(JSON.stringify({ resumedFrom: "r2" })),
-      contentType: "application/json",
-    })
+      const secret = "py-e2e-secret"
+      const mock = createMockR2Fetch(secret)
+      mock.store.set("runs/py-beam-1/checkpoint.json", {
+        body: new TextEncoder().encode(JSON.stringify({ resumedFrom: "r2" })),
+        contentType: "application/json",
+      })
 
-    const app = createContainerApp({
-      repoRoot: fakeRepo,
-      runsDir,
-      syncIntervalMs: 50,
-      gitSha: "abc1234",
-      fetchImpl: mock.fetchImpl,
-      pythonBin: fakePythonPath,
-    })
+      const app = createContainerApp({
+        repoRoot: fakeRepo,
+        runsDir,
+        syncIntervalMs: 50,
+        gitSha: "abc1234",
+        fetchImpl: mock.fetchImpl,
+        pythonBin: fakePythonPath,
+      })
 
-    const health = await app.fetch(new Request("http://container/health"))
-    expect(health.status).toBe(200)
-    expect(await health.json()).toEqual({
-      ok: true,
-      gitSha: "abc1234",
-      status: "idle",
-      runId: null,
-    })
+      const health = await app.fetch(new Request("http://container/health"))
+      expect(health.status).toBe(200)
+      expect(await health.json()).toEqual({
+        ok: true,
+        gitSha: "abc1234",
+        status: "idle",
+        runId: null,
+      })
 
-    const startPayload: ContainerStartPayload = {
-      request: {
-        runId: "py-beam-1",
-        benchmark: "beam",
-        provider: "supermemory",
-        preset: "beam100k",
-        limit: 2,
-        gitSha: "deadbeef",
-      },
-      callbackOrigin: "http://internal.test",
-      internalSecret: secret,
-      runtimeEnv: { SUPERMEMORY_API_KEY: "test-key" },
-    }
-
-    const startRes = await app.fetch(
-      new Request("http://container/start", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-internal-secret": secret,
+      const startPayload: ContainerStartPayload = {
+        request: {
+          runId: "py-beam-1",
+          benchmark: "beam",
+          provider: "supermemory",
+          preset: "beam100k",
+          limit: 2,
+          gitSha: "deadbeef",
         },
-        body: JSON.stringify(startPayload),
-      })
-    )
-    expect(startRes.status).toBe(202)
-    await app.waitForIdle()
+        callbackOrigin: "http://internal.test",
+        internalSecret: secret,
+        runtimeEnv: { SUPERMEMORY_API_KEY: "test-key" },
+      }
 
-    // Unauthorized status check must fail once secret is bound.
-    const unauth = await app.fetch(new Request("http://container/status"))
-    expect(unauth.status).toBe(401)
+      const startRes = await app.fetch(
+        new Request("http://container/start", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-internal-secret": secret,
+          },
+          body: JSON.stringify(startPayload),
+        })
+      )
+      expect(startRes.status).toBe(202)
+      await app.waitForIdle()
 
-    const statusRes = await app.fetch(
-      new Request("http://container/status", {
-        headers: { "x-internal-secret": secret },
-      })
-    )
-    const status = (await statusRes.json()) as RunProgress
-    expect(status.status).toBe("completed")
-    expect(status.gitSha).toBe("deadbeef")
-    expect(status.summary).toEqual({ overall: 0.75, total: 2 })
-    expect(status.verification?.verifyOk).toBe(true)
-    expect(status.verification?.auditOk).toBe(true)
-    expect(status.verification?.reportGenerated).toBe(true)
+      // Unauthorized status check must fail once secret is bound.
+      const unauth = await app.fetch(new Request("http://container/status"))
+      expect(unauth.status).toBe(401)
 
-    const pyCalls = readFileSync(recordedCallsPath, "utf8").trim().split("\n")
-    expect(pyCalls[0]).toBe("-m protocol.cli fetch --source beam_code")
-    expect(pyCalls[1]).toBe("-m protocol.cli fetch --source beam_chats --prefix chats/100K/")
-    expect(pyCalls[2]).toContain(
-      "-m protocol.cli run -c src/benchmarks/beam/configs/beam100k.toml -r py-beam-1"
-    )
-    expect(pyCalls[2]).toContain("--limit 2")
-    expect(pyCalls[3]).toContain("-m protocol.cli verify")
-    expect(pyCalls[4]).toContain("-m protocol.cli audit")
-    expect(pyCalls[5]).toContain("-m protocol.cli report")
-    expect(mock.store.has("runs/py-beam-1/report/index.html")).toBe(true)
-    expect(mock.store.has("runs/py-beam-1/verification.json")).toBe(true)
-    expect(existsSync(resolve(runsDir, "py-beam-1", "verification.json"))).toBe(true)
-  })
+      const statusRes = await app.fetch(
+        new Request("http://container/status", {
+          headers: { "x-internal-secret": secret },
+        })
+      )
+      const status = (await statusRes.json()) as RunProgress
+      expect(status.status).toBe(failure === "none" ? "completed" : "failed")
+      expect(status.gitSha).toBe("deadbeef")
+      expect(status.summary).toEqual({ overall: 0.75, total: 2 })
+      expect(status.verification?.verifyOk).toBe(failure !== "verify")
+      expect(status.verification?.auditOk).toBe(failure !== "audit")
+      expect(status.verification?.reportGenerated).toBe(failure !== "report")
+
+      const pyCalls = readFileSync(recordedCallsPath, "utf8").trim().split("\n")
+      expect(pyCalls[0]).toBe("-m protocol.cli fetch --source beam_code")
+      expect(pyCalls[1]).toBe("-m protocol.cli fetch --source beam_chats --prefix chats/100K/")
+      expect(pyCalls[2]).toContain(
+        "-m protocol.cli run -c src/benchmarks/beam/configs/beam100k.toml -r py-beam-1"
+      )
+      expect(pyCalls[2]).toContain("--limit 2")
+      expect(pyCalls[3]).toContain("-m protocol.cli verify")
+      expect(pyCalls[4]).toContain("-m protocol.cli audit")
+      expect(pyCalls[5]).toContain("-m protocol.cli report")
+      expect(mock.store.has("runs/py-beam-1/report/index.html")).toBe(failure !== "report")
+      expect(mock.store.has("runs/py-beam-1/verification.json")).toBe(true)
+      expect(existsSync(resolve(runsDir, "py-beam-1", "verification.json"))).toBe(true)
+    }
+  )
 })

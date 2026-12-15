@@ -66,6 +66,7 @@ function createFakeR2() {
         const hit = objects.get(key)
         if (!hit) return null
         return {
+          json: async () => JSON.parse(new TextDecoder().decode(hit.data)),
           body: new ReadableStream({
             start(ctrl) {
               ctrl.enqueue(hit.data)
@@ -186,6 +187,34 @@ describe("Cloudflare Worker routes", () => {
     expect(stubCalls.length).toBe(1)
     expect(stubCalls[0].name).toBe("locomo-1")
     expect(JSON.parse(stubCalls[0].body!).callbackOrigin).toBe("https://runner.example.com")
+  })
+
+  test("the report and log URLs follow the current generation only", async () => {
+    const r2 = createFakeR2()
+    const env = makeEnv(r2)
+    const headers = { authorization: "Bearer bearer-token-abc" }
+    await r2.bucket.put("runs/run-1/record.json", JSON.stringify({ generation: "fresh" }))
+    await r2.bucket.put("runs/run-1/scores.json", "old")
+    for (const file of ["scores.json", "runner.log"]) {
+      const upload = new Request("https://runner.example.com/internal/runs/run-1/files/" + file, {
+        method: "PUT",
+        body: "new",
+        headers: { "x-internal-secret": "internal-secret-xyz", "x-run-generation": "fresh" },
+      })
+      expect((await worker.fetch(upload, env)).status).toBe(200)
+    }
+    const record = await worker.fetch(
+      new Request("https://runner.example.com/reports/run-1/record.json", { headers }),
+      env
+    )
+    expect(await record.json()).toEqual({ generation: "fresh" })
+    for (const url of ["/reports/run-1/scores.json", "/runs/run-1/logs"]) {
+      const result = await worker.fetch(
+        new Request("https://runner.example.com" + url, { headers }),
+        env
+      )
+      expect(await result.text()).toBe("new")
+    }
   })
 
   test("internal R2 proxy enforces secret, blocks path traversal, and serves reports", async () => {

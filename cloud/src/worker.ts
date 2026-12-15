@@ -1,5 +1,6 @@
 import { Container, getContainer, type StopParams } from "@cloudflare/containers"
 import type * as Cloudflare from "alchemy/Cloudflare"
+import { artifactPrefix, nextGeneration, recoveryExhausted } from "./run-state.ts"
 import type { App } from "../alchemy.run.ts"
 import type {
   ContainerStartPayload,
@@ -117,6 +118,7 @@ export class MemoryBenchContainer extends Container<WorkerEnv> {
   ): Promise<void> {
     await this.startAndWaitForPorts()
     const payload: ContainerStartPayload = {
+      generation: record.generation,
       request: isResume ? { ...record.request, force: false } : record.request,
       callbackOrigin: toContainerCallbackOrigin(callbackOrigin),
       internalSecret: this.env.INTERNAL_SECRET,
@@ -164,6 +166,9 @@ export class MemoryBenchContainer extends Container<WorkerEnv> {
       verification: progress.verification ?? record.verification,
       summary: progress.summary ?? record.summary,
       lastContainerStatus: progress,
+      lastProgressAttempt: progress.checkpointAdvanced
+        ? record.attempts
+        : record.lastProgressAttempt,
     }
     if (progress.verification?.reportGenerated && callbackOrigin) {
       next.reportUrl = `${callbackOrigin}/reports/${encodeURIComponent(record.request.runId)}/report/index.html`
@@ -209,7 +214,7 @@ export class MemoryBenchContainer extends Container<WorkerEnv> {
       return
     }
 
-    if (record.attempts >= record.maxRetries) {
+    if (recoveryExhausted(record)) {
       record.status = "failed"
       record.error = record.error ?? `container exited after ${record.attempts} attempts`
       record.finishedAt = new Date().toISOString()
@@ -228,7 +233,7 @@ export class MemoryBenchContainer extends Container<WorkerEnv> {
     } catch (err) {
       record.error = err instanceof Error ? err.message : String(err)
       record.updatedAt = new Date().toISOString()
-      if (record.attempts >= record.maxRetries) {
+      if (recoveryExhausted(record)) {
         record.status = "failed"
         record.finishedAt = record.updatedAt
         await this.saveRecord(record)
@@ -245,7 +250,12 @@ export class MemoryBenchContainer extends Container<WorkerEnv> {
     if (request.method === "POST" && url.pathname === "/_do/start") {
       const body = (await request.json()) as InternalStartRequest
       const existing = await this.loadRecord()
-      if (existing && ACTIVE_STATUSES.has(existing.status) && !body.request.force) {
+      if (existing && ACTIVE_STATUSES.has(existing.status)) {
+        if (body.request.force)
+          return Response.json(
+            { error: "cancel the active run before restarting" },
+            { status: 409 }
+          )
         return Response.json(
           { started: false, alreadyRunning: true, record: existing },
           { status: 200 }
@@ -254,10 +264,11 @@ export class MemoryBenchContainer extends Container<WorkerEnv> {
       const now = new Date().toISOString()
       const record: StoredRunRecord = {
         request: body.request,
+        generation: nextGeneration(body.request.force, existing),
         status: "starting",
         attempts: 1,
         maxRetries: body.request.maxRetries ?? DEFAULT_MAX_RETRIES,
-        createdAt: existing?.createdAt ?? now,
+        createdAt: body.request.force ? now : (existing?.createdAt ?? now),
         updatedAt: now,
         gitSha: body.request.gitSha,
       }
@@ -319,6 +330,11 @@ export class MemoryBenchContainer extends Container<WorkerEnv> {
   }
 }
 
+async function currentPrefix(env: WorkerEnv, runId: string): Promise<string> {
+  const record = await env.RUNS_BUCKET.get(`runs/${runId}/record.json`)
+  return artifactPrefix(runId, (await record?.json<StoredRunRecord>())?.generation)
+}
+
 async function handleInternalR2(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
   if (!isInternalAuthorized(request, env)) {
     return Response.json({ error: "unauthorized" }, { status: 401 })
@@ -330,7 +346,10 @@ async function handleInternalR2(request: Request, env: WorkerEnv, url: URL): Pro
   if (!SAFE_RUN_ID.test(runId)) {
     return Response.json({ error: "invalid runId" }, { status: 400 })
   }
-  const prefix = `runs/${runId}/`
+  const generation = request.headers.get("x-run-generation") || undefined
+  if (generation && !SAFE_RUN_ID.test(generation))
+    return new Response("invalid generation", { status: 400 })
+  const prefix = artifactPrefix(runId, generation)
 
   if (match[2] === "list" && request.method === "GET") {
     const files: string[] = []
@@ -390,7 +409,8 @@ export default {
       if (!SAFE_RUN_ID.test(runId)) return new Response("invalid runId", { status: 400 })
       const rel = decodeURIComponent(reportMatch[2] || "report/index.html")
       if (!isSafeRelativePath(rel)) return new Response("invalid path", { status: 400 })
-      const obj = await env.RUNS_BUCKET.get(`runs/${runId}/${rel}`)
+      const prefix = rel === "record.json" ? artifactPrefix(runId) : await currentPrefix(env, runId)
+      const obj = await env.RUNS_BUCKET.get(prefix + rel)
       if (!obj) return new Response("not found", { status: 404 })
       const headers = new Headers()
       obj.writeHttpMetadata(headers)
@@ -455,7 +475,7 @@ export default {
       }
 
       if (action === "logs" && request.method === "GET") {
-        const logObj = await env.RUNS_BUCKET.get(`runs/${runId}/runner.log`)
+        const logObj = await env.RUNS_BUCKET.get((await currentPrefix(env, runId)) + "runner.log")
         if (logObj) {
           return new Response(logObj.body, {
             headers: { "content-type": "text/plain; charset=utf-8" },

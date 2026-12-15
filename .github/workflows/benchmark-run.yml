@@ -58,7 +58,7 @@ on:
         type: string
         default: ""
       force:
-        description: Clear existing R2 checkpoint and start fresh
+        description: Start fresh in isolated storage after the previous run ends
         type: boolean
         default: false
       wait:

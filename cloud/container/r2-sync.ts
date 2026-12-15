@@ -18,12 +18,27 @@ export interface SyncClientConfig {
   internalSecret: string
   runId: string
   fetchImpl?: typeof fetch
+  generation?: string
   chunkMaxBytes?: number
 }
 
 export interface FileStamp {
   size: number
   mtimeMs: number
+  progress: number
+}
+
+// Count durable work, not writes. Rewriting a question after every crash or updating
+// a poll timestamp must not reset the retry budget.
+function checkpointProgress(relPath: string, bytes: Uint8Array): number {
+  if (relPath === "freeze.json") return 1
+  if (!/^(ingest|questions)\/.+\.json$/.test(relPath)) return 0
+  const data = JSON.parse(new TextDecoder().decode(bytes))
+  if (relPath.startsWith("questions/")) {
+    return data.status === "judged" ? 2 : data.status === "answered" ? 1 : 0
+  }
+  const docs: { ready_at?: string }[] = data.docs ?? []
+  return docs.length + docs.filter((doc) => doc.ready_at).length + (data.ready ? 1 : 0)
 }
 
 interface AppendSyncState {
@@ -76,6 +91,7 @@ function walkFiles(rootDir: string): string[] {
 }
 
 export class R2RunSyncClient {
+  checkpointAdvanced = false
   private readonly baseUrl: string
   private readonly headers: Record<string, string>
   private readonly fetchFn: typeof fetch
@@ -87,6 +103,7 @@ export class R2RunSyncClient {
     const origin = config.callbackOrigin.replace(/\/+$/, "")
     this.baseUrl = `${origin}/internal/runs/${encodeURIComponent(config.runId)}`
     this.headers = { "x-internal-secret": config.internalSecret }
+    if (config.generation) this.headers["x-run-generation"] = config.generation
     this.fetchFn = config.fetchImpl ?? fetch
     this.chunkMaxBytes = config.chunkMaxBytes ?? DEFAULT_CHUNK_MAX_BYTES
   }
@@ -126,6 +143,12 @@ export class R2RunSyncClient {
       const target = resolve(rootResolved, baseRelPath)
       if (!target.startsWith(rootResolved + sep)) continue
       chunks.sort((a, b) => a.num - b.num)
+      if (chunks.some((chunk, i) => chunk.num !== i + 1)) {
+        throw new Error("Missing or duplicate ledger chunk")
+      }
+      // A pre-chunking deployment wrote the initial ledger as one file.
+      // The first chunk created after a resume starts at that file's end.
+      if (regularFiles.includes(baseRelPath)) chunks.unshift({ num: 0, relPath: baseRelPath })
       mkdirSync(dirname(target), { recursive: true })
       let totalBytes = 0
       let maxNum = 0
@@ -140,7 +163,9 @@ export class R2RunSyncClient {
           }
           const bytes = new Uint8Array(await chunkRes.arrayBuffer())
           if (bytes.length > 0) {
-            writeSync(fd, bytes)
+            let offset = 0
+            while (offset < bytes.length)
+              offset += writeSync(fd, bytes, offset, bytes.length - offset)
             totalBytes += bytes.length
           }
           if (chunk.num > maxNum) maxNum = chunk.num
@@ -159,7 +184,8 @@ export class R2RunSyncClient {
       const fileRes = await this.fetchFn(`${this.baseUrl}/files/${encodeURI(relPath)}`, {
         headers: this.headers,
       })
-      if (!fileRes.ok) continue
+      if (!fileRes.ok)
+        throw new Error("R2 checkpoint restore failed for " + relPath + " (" + fileRes.status + ")")
       const bytes = new Uint8Array(await fileRes.arrayBuffer())
       mkdirSync(dirname(target), { recursive: true })
       writeFileSync(target, bytes)
@@ -167,18 +193,26 @@ export class R2RunSyncClient {
       if (APPEND_ONLY_FILES.has(relPath)) {
         this.appendState.set(relPath, { syncedBytes: st.size, nextChunk: 1 })
       } else {
-        this.uploaded.set(relPath, { size: st.size, mtimeMs: st.mtimeMs })
+        this.uploaded.set(relPath, {
+          size: st.size,
+          mtimeMs: st.mtimeMs,
+          progress: checkpointProgress(relPath, bytes),
+        })
       }
       restored++
     }
     return restored
   }
 
-  private async syncAppendOnlyFile(fullPath: string, relPath: string, size: number): Promise<number> {
-    let state = this.appendState.get(relPath) ?? { syncedBytes: 0, nextChunk: 1 }
+  private async syncAppendOnlyFile(
+    fullPath: string,
+    relPath: string,
+    size: number
+  ): Promise<number> {
+    const state = this.appendState.get(relPath) ?? { syncedBytes: 0, nextChunk: 1 }
     if (size === state.syncedBytes) return 0
     if (size < state.syncedBytes) {
-      state = { syncedBytes: 0, nextChunk: 1 }
+      throw new Error("Ledger shrank during sync. Start a fresh run instead of overwriting chunks.")
     }
     let uploadedChunks = 0
     const fd = openSync(fullPath, "r")
@@ -240,7 +274,9 @@ export class R2RunSyncClient {
       if (!res.ok) {
         throw new Error(`R2 upload failed for ${relPath} (${res.status}): ${await res.text()}`)
       }
-      this.uploaded.set(relPath, { size: st.size, mtimeMs: st.mtimeMs })
+      const progress = checkpointProgress(relPath, bytes)
+      this.uploaded.set(relPath, { size: st.size, mtimeMs: st.mtimeMs, progress })
+      if (progress > (prev?.progress ?? 0)) this.checkpointAdvanced = true
       uploadedCount++
     }
     return uploadedCount
