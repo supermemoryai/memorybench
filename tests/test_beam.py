@@ -13,6 +13,7 @@ import random
 import re
 import subprocess
 import sys
+import tomllib
 import types
 
 import pytest
@@ -280,6 +281,33 @@ def test_10m_format_on_the_one_conversation_that_is_pinned():
 
 
 # ------------------------------------------------------------------------------------- reader
+def test_10m_default_matches_the_staging_manifest():
+    from protocol.cli import load_config, resolve_config_path
+    from protocol.ledger import canonical, sha256_text
+    from protocol.pipeline import resolve_provider_config
+
+    cfg = load_config(resolve_config_path(None, "beam", "beam10m"), "beam10m-sm-sonnet-5e5cdef")
+    cfg["providers"] = {name: resolve_provider_config(p, {"OPENAI_API_KEY": "offline"})
+                        for name, p in cfg["providers"].items()}
+    assert sha256_text(canonical(cfg)) == "6820fa78e6c5a358178778080c65349a262b68f0754b485ccd8f9c024a06ab6e"
+
+
+def test_default_and_experimental_prompts_are_explicit():
+    from protocol.cli import resolve_config_path
+    from protocol.ledger import sha256_text
+
+    for preset in ("beam100k", "beam500k", "beam1m", "beam10m"):
+        cfg = tomllib.loads(resolve_config_path(None, "beam", preset).read_text())
+        template = beam_mod.READER_TEMPLATES[cfg["benchmark"].get("reader_prompt", "tuned")]
+        # Pinned to the original 5e5cdef staging manifest.
+        assert sha256_text(beam_mod.READER_SYSTEM + "\n" + template) == (
+            "fd318b35b4522947cb8a944de8c4e5bdb4c7d6b58f09734e3862c8d768fe38f2")
+        assert not cfg.get("recall", {}).get("profile") and cfg["search"]["limit"] == 30
+    cfg = tomllib.loads(resolve_config_path(None, "beam", "beam10m-experimental").read_text())
+    assert cfg["context"]["profile_sections"] == ["static"] and cfg["search"]["limit"] == 60
+    assert "one concise paragraph" in beam_mod.READER_TEMPLATES[cfg["benchmark"]["reader_prompt"]]
+
+
 def test_one_reader_prompt_for_every_ability(bench):
     requests = set()
     for ability in ABILITIES:
@@ -544,6 +572,13 @@ def test_aggregation_averages_within_a_conversation_first(bench):
     assert result["by_ability"]["abstention"]["score"] == (1.0 + 0.25) / 2
     assert result["average"] == ((1.0 + 0.25) / 2 + 0.25) / 2 and result["complete_tier"] is False
     assert result["by_ability"]["event_ordering"]["metric"] == "tau_norm"
+
+
+def test_export_rejects_missing_judgment(bench, tmp_path):
+    _, traces = synthetic_run(bench, seed=5, units={"100K-01"})
+    traces[0]["judge"] = {"label": "failed_search", "score": 0}
+    with pytest.raises(beam_mod.BeamJudgeError, match="missing official result"):
+        bench.export_official(tmp_path, traces)
 
 
 def test_export_is_what_the_authors_evaluator_would_read(bench, tmp_path):

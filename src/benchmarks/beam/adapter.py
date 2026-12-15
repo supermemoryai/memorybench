@@ -116,7 +116,9 @@ READER_SYSTEM = (
     "itself, only what your memory system retrieved from it. You reply to the user's new message as that assistant."
 )
 
-READER_TEMPLATE = """Here is what your memory system retrieved from your earlier conversation with the user. \
+
+def _reader_template(contradiction: str, summary: str) -> str:
+    return f"""Here is what your memory system retrieved from your earlier conversation with the user. \
 "Memories" are facts recorded from the conversation. "Conversation excerpts" are verbatim passages from it. \
 Each item is headed by its session date: the date of the session it comes from, which is when it was said. \
 A memory can also show an event date: the date the memory system worked out for when the thing it describes \
@@ -127,10 +129,10 @@ deduced by the memory system, not stated outright. Indented lines under a memory
 linked to it: an earlier version it replaced, a later version that replaces it, or related detail. Where two \
 versions of a fact differ, the one from the later session is the current state.
 
-{context}
+{{context}}
 
 The user's new message:
-{question}
+{{question}}
 
 Before you reply, check four things:
 - which retrieved items bear on the message, and the session date of each;
@@ -154,18 +156,32 @@ fill the gap from general knowledge.
 assistant, fitted to what you know of the user's situation.
 5. If a fact changed over time (a newer number, date, status or decision replaced an older one), use the most \
 recent value.
-6. Only when two statements about the exact fact the user is asking for directly negate each other (for example \
-they explicitly said they had never done something, and elsewhere described doing it — not a normal update over \
-time), do not pick one. In one concise paragraph without separate headings or bullet lists, say that there is \
-contradictory information, state both statements, and ask the user which is correct.
+{contradiction}
 7. If the message asks for the order in which things happened or were brought up, the reply is the list and \
 nothing else: one item per line, earliest first, exactly as many items as the message asks for. Choose items that \
 together cover the conversation from its start to its end, not only its beginning. Each line names one topic or \
 event in a few words, as a table of contents would, without dates, details or explanations. No numbering or \
 bullet marks, no introduction, no closing remark and no blank lines.
-8. If the message asks for a summary, always give the full summary covering the main developments in the order \
-they happened, with their concrete details (never withhold a summary to ask for clarification).
+{summary}
 9. Do not mention your memory system, the retrieved items or these rules."""
+
+
+READER_TEMPLATE = _reader_template(
+    """6. If two things the user said cannot both be true, and the later one was not presented as a change (for example \
+they said they had never done something, and elsewhere described doing it), do not pick one. Say that there is \
+contradictory information, state both statements, and ask the user which is correct.""",
+    """8. If the message asks for a summary, cover the main developments in the order they happened, with their concrete \
+details.""",
+)
+# Developed on released 10M questions. Only the experimental preset opts in.
+EXPERIMENTAL_10M = _reader_template(
+    """6. Only when two statements about the exact fact the user is asking for directly negate each other (for example \
+they explicitly said they had never done something, and elsewhere described doing it — not a normal update over \
+time), do not pick one. In one concise paragraph without separate headings or bullet lists, say that there is \
+contradictory information, state both statements, and ask the user which is correct.""",
+    """8. If the message asks for a summary, always give the full summary covering the main developments in the order \
+they happened, with their concrete details (never withhold a summary to ask for clarification).""",
+)
 
 # [benchmark] reader_prompt = "neutral": the same description of the retrieved material, followed by one general
 # instruction instead of the checklist and the nine rules. Several of those rules are each aimed at one of BEAM's
@@ -175,6 +191,7 @@ _head, _sep, _ = READER_TEMPLATE.partition("Before you reply, check four things:
 assert _sep
 READER_TEMPLATES = {
     "tuned": READER_TEMPLATE,
+    "experimental_10m": EXPERIMENTAL_10M,
     "neutral": _head + ("Reply to the user's new message as their assistant, using the retrieved material and what it "
                         "shows about this user. If the message asks about the earlier conversation and the retrieved "
                         "material does not contain what is asked, say so instead of guessing. Do not mention your "
@@ -418,8 +435,7 @@ class Beam:
         if len(present) != TRUNCATED[self.tier]:
             raise official.PinError(
                 f"BEAM {self.tier}: the authors ship chat_trunecated.json for {TRUNCATED[self.tier]} conversations but "
-                f"{len(present)} are pinned in src/benchmarks/beam/pins.toml. Pin the missing files before running this "
-                "tier (the 10M tier has only conversation 1 pinned and has not been run).")
+                f"{len(present)} are pinned in src/benchmarks/beam/pins.toml. Pin the missing files before running this tier.")
         files = {}
         for n in range(1, TIERS[self.tier] + 1):
             full = f"chats/{self.tier}/{n}/chat.json"
@@ -644,9 +660,8 @@ class Beam:
                     answers.setdefault(ability, []).append(
                         {**self._probing[self.unit_key(n)][ability][i], "llm_response": t["hypothesis"]})
                     result = (t["judge"].get("detail") or {}).get("official_result")
-                    if result is None:  # search failed: scored 0 by the harness, never judged
-                        result = {SCORE_KEY[ability]: 0.0, "llm_judge_responses": [],
-                                  "harness_note": "search failed after retries; scored 0 without a judge call"}
+                    if result is None:
+                        raise BeamJudgeError(f"{t['qid']}: missing official result, cannot export")
                     evaluation.setdefault(ability, []).append(result)
             conv_dir = out / str(n)
             conv_dir.mkdir(parents=True, exist_ok=True)
