@@ -37,6 +37,8 @@ export ANTHROPIC_API_KEY="..."
 export OPENAI_API_KEY="..."        # or OPENROUTER_API_KEY
 ```
 
+The protocol container uses Python 3.13 and `src/protocol/requirements.lock`. To use the same package versions locally, install with `pip install -c src/protocol/requirements.lock -e .`.
+
 ### List benchmarks and presets
 
 ```bash
@@ -72,6 +74,8 @@ memorybench longmemeval-v2 --domain web --tier small --smoke --output data/runs/
 # DolphinBench (uses its own upstream driver)
 memorybench dolphinbench setup
 ```
+
+To match the original staging run, use `beam10m` with `OPENAI_API_KEY` set and `OPENROUTER_API_KEY` unset. The optional `beam10m-experimental` preset was tuned on the released questions. See the [BEAM protocol](src/benchmarks/beam/PROTOCOL.md) for the differences.
 
 Runs checkpoint continuously under `data/protocol/runs/<run-id>/` (override with `--runs-dir`). Re-running with the same `-r <run-id>` resumes cleanly from the last completed step without re-ingesting or re-answering finished questions.
 

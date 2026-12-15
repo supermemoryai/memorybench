@@ -17,11 +17,12 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /usr/local/bin/uv
 
 WORKDIR /app
 
-COPY src/protocol/requirements.txt ./src/protocol/requirements.txt
-RUN python3 -m venv /opt/protocol-venv && \
-    /opt/protocol-venv/bin/pip install --no-cache-dir -r src/protocol/requirements.txt pandas openpyxl
-
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
+COPY src/protocol/requirements.lock ./src/protocol/requirements.lock
+RUN uv venv --python 3.13 /opt/protocol-venv && \
+    uv pip sync --python /opt/protocol-venv/bin/python --no-cache --strict src/protocol/requirements.lock && \
+    chmod -R a+rX /opt/protocol-venv
+
 RUN uv venv --python 3.11 /opt/lmev2-venv && \
     uv pip install --python /opt/lmev2-venv/bin/python --no-cache \
       --index-url https://download.pytorch.org/whl/cpu \
