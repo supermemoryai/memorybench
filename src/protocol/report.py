@@ -173,7 +173,8 @@ def build_report(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None =
         b.append(f"<div class='panel'><div class='muted'>{e(head)}</div><div class='big'>{_fmt(float(headline))}</div></div>")
     b.append(f"<div class='panel'><div class='muted'>questions scored</div><div class='big'>{scores['n_questions']}</div>"
              f"<div class='muted'>of {plan['n_questions']} planned</div></div>")
-    b.append(f"<div class='panel'><div class='muted'>search failures scored 0</div><div class='big'>{scores['n_failed_search_scored_zero']}</div></div>")
+    if scores.get("n_failed_search_scored_zero"):
+        b.append(f"<div class='panel warn'><div class='muted'>Legacy search failures scored 0</div><div class='big'>{scores['n_failed_search_scored_zero']}</div></div>")
     b.append(f"<div class='panel'><div class='muted'>questions restarted</div><div class='big'>{scores['n_questions_restarted']}</div></div></div>")
 
     b.append("<h2>Results (official aggregation)</h2><div class='wrap'><table>")

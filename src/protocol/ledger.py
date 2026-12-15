@@ -13,7 +13,7 @@ import hashlib
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -86,7 +86,7 @@ def read_ledger(path: Path) -> Iterator[dict]:
                 yield json.loads(line)
 
 
-def verify_chain(path: Path) -> dict:
+def verify_chain(path: Path, *, on_record: Callable[[dict], None] | None = None) -> dict:
     """Recompute the hash chain. Returns {ok, records, head, error?}."""
     prev = GENESIS
     n = 0
@@ -101,6 +101,8 @@ def verify_chain(path: Path) -> dict:
         if _record_hash(prev, body) != claimed:
             return {"ok": False, "records": n, "head": prev, "error": f"content hash mismatch at seq {n}"}
         prev = claimed
+        if on_record:
+            on_record(rec)
     return {"ok": True, "records": n, "head": prev}
 
 

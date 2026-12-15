@@ -7,7 +7,7 @@
 | File | Responsibility |
 |---|---|
 | `cli.py` | `memorybench` CLI (`list`, `fetch`, `run`, `verify`, `audit`, `report`, `compare`, plus `longmemeval-v2` / `dolphinbench` pass-throughs) |
-| `pipeline.py` | 4-stage resumable runner: `plan` → `ingest` → `ask` → `score` (with `freeze.json` barrier and `ingest_from` / `answers_from` reuse) |
+| `pipeline.py` | Resumable runner with plan, ingest, await, freeze, answer, judge and score stages (with `freeze.json` barrier and `ingest_from` / `answers_from` reuse) |
 | `ledger.py` | Append-only SHA-256 hash-chained HTTP ledger (`ledger.jsonl`) with credential redaction |
 | `transport.py` | Recording HTTP client with bounded retries on transport errors and `408`/`425`/`429`/`5xx` |
 | `supermemory.py` | Supermemory v5 document store client (schema-checked payloads, readiness polling, declared `x-supermemory-reference-date` header) |
@@ -23,10 +23,10 @@
 
 1. **Unmodified upstream scoring.** Benchmark adapters import and execute the benchmark authors' own Python scoring functions and prompts from SHA-256-pinned files (`pins.toml`).
 2. **Public API with explicit deviations.** Supermemory requests are validated against documented v5 fields before starting. Sending `x-supermemory-reference-date` on search calls (so relative dates like "last week" resolve against the historical conversation date) is explicitly recorded in `manifest.json` and each question's trace.
-3. **Fixed denominator.** `plan.json` freezes all units and questions before ingestion begins. Failed questions are scored `0` and remain in the denominator.
+3. **Fixed denominator.** `plan.json` freezes all units and questions before ingestion begins. A search with no results still goes to the reader. Failed provider calls stop the run. Resume with the same settings to complete missing calls before scoring.
 4. **Strict ingest-before-search barrier.** Every ingested document must reach `status: done` and `dreamingStatus: done`. `freeze.json` records the exact ledger sequence number where indexing completed; verification fails if any search occurs before the freeze or any write occurs after it.
-5. **Deterministic retry policy.** Retries occur only on network errors or `408`/`425`/`429`/`5xx` HTTP responses, never on model output content. Every attempt is recorded.
-6. **Frozen settings.** The run config is hashed into `manifest.json`; resuming with modified settings is refused.
+5. **Deterministic retry policy.** The runner records every attempt and retries network errors, transient HTTP statuses and malformed or failed provider responses, including errors inside HTTP 200 replies. It never retries based on answer quality.
+6. **Frozen settings.** The runner checks the saved config and plan before resuming any stage. Verification checks both hashes and compares requested models with the manifest.
 7. **Reuse without re-ingesting.** Set `[run] ingest_from = "<run-id>"` to evaluate a new answering model on an existing frozen store, or `[run] answers_from = "<run-id>"` to re-judge recorded answers with a different judge.
 
 ## Run Directory Artifacts

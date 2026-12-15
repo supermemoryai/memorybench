@@ -3,8 +3,8 @@
 Rules the code enforces rather than merely promises:
 
 * The set of questions is fixed in plan.json before anything is ingested, and
-  the final score is always over that full set. A question whose search call
-  fails is scored 0; it does not leave the denominator.
+  the final score is always over that full set. Provider failures stop the stage until
+  the missing calls succeed on resume.
 * No question is searched or answered until every document in every namespace
   reports status "done" and dreamingStatus "done", and that state is recorded
   in freeze.json. After the freeze nothing more can be ingested.
@@ -156,7 +156,6 @@ class Run:
         self.log = log
         self._sleep = sleep
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.cfg_sha = sha256_text(canonical(cfg))
         # A run can ask its questions against the store another run ingested and froze ([run].ingest_from),
         # so several readers or protocols are compared on exactly the same memories.
         self.ingest_from: str | None = cfg["run"].get("ingest_from")
@@ -177,6 +176,7 @@ class Run:
             # The answers belong to the source run's reader; this run records that, not a reader of its own.
             cfg.setdefault("reader", dict(src_manifest["config"]["reader"]))
             self._answers_src_manifest = src_manifest
+        self.cfg_sha = sha256_text(canonical(cfg))
         self.store_dir = self.dir.parent / self.ingest_from if self.ingest_from else self.dir
         self._loaded: tuple[list[Unit], list[Question]] | None = None
         self._units_by_key: dict[str, Unit] | None = None
@@ -334,10 +334,13 @@ class Run:
         manifest_path = self.dir / "manifest.json"
         if manifest_path.exists():
             manifest = read_json(manifest_path)
-            if manifest["config_sha256"] != self.cfg_sha:
+            if manifest["config_sha256"] != self.cfg_sha or manifest["config"] != self.cfg:
                 raise StageError("configuration differs from the one this run was planned with; start a new run id")
-            if manifest["plan_sha256"] != plan_sha:
+            if manifest["plan_sha256"] != plan_sha or read_json(self.dir / "plan.json") != plan:
                 raise StageError("benchmark data or plan differs from the one this run was planned with")
+            prompt = manifest["provenance"].get("free_choices", {}).get("reader_prompt_sha256")
+            if prompt and self.bench.provenance().get("free_choices", {}).get("reader_prompt_sha256") != prompt:
+                raise StageError("reader prompt changed since planning; start a new run id")
             return
         store = None
         if self.ingest_from:
@@ -753,7 +756,8 @@ class Run:
         def work(q: Question) -> None:
             path = self._trace_path(q.qid)
             trace = read_json(path) if path.exists() else None
-            if trace and trace.get("status") in ("answered", "judged", "failed_search"):
+            # Older runners marked a failed search as judged. Resume those too.
+            if trace and trace.get("status") in ("answered", "judged") and trace.get("judge", {}).get("label") != "failed_search":
                 return
             ns = self.namespace(q.unit)
             tags = {"qid": q.qid}
@@ -779,17 +783,18 @@ class Run:
                 except CallFailed as exc:
                     trace.update({
                         "search": {"request": body, **ref_rec, "error": str(exc), "attempt_seqs": exc.seqs},
-                        "hypothesis": "", "status": "failed_search",
-                        "note": "Search failed after infrastructure retries. Scored 0; not retried.",
+                        "status": "failed_search",
                     })
                     write_json(path, trace)
+                    failures.append(q.qid)
                     return
                 trace["search"] = {"request": body, **ref_rec, "response": sres.body,
                                    "n_results": len((sres.body or {}).get("results") or []),
                                    "latency_ms": sres.latency_ms, "ledger_seq": sres.seq, "attempt_seqs": sres.seqs}
-                if use_profile:
-                    pres = self.sm.profile(ns, {}, tags=tags)
-                    trace["profile"] = {"response": pres.body, "ledger_seq": pres.seq}
+                write_json(path, trace)
+            if use_profile and "profile" not in trace:
+                pres = self.sm.profile(ns, {}, tags=tags)
+                trace["profile"] = {"response": pres.body, "ledger_seq": pres.seq}
                 write_json(path, trace)
             results = (trace["search"]["response"] or {}).get("results") or []
             profile_text = (
@@ -823,7 +828,7 @@ class Run:
 
         self._pool(questions, work, self.cfg.get("answer", {}).get("concurrency", 8), "answer")
         if failures:
-            raise StageError(f"reader call failed for {len(failures)} question(s); re-run `answer` to resume: {failures[:5]}")
+            raise StageError(f"search or reader call failed for {len(failures)} question(s); re-run `answer` to resume: {failures[:5]}")
 
     def _adopt_answers(self, questions: list[Question]) -> None:
         """Copy the source run's search and answer records verbatim; only the judgement will be new."""
@@ -836,10 +841,10 @@ class Run:
                 raise StageError(f"{q.qid} has no trace in run {self.answers_from!r}")
             src = read_json(src_path)
             failed = src.get("status") == "failed_search" or (src.get("judge") or {}).get("label") == "failed_search"
-            if not failed and "answer" not in src:
+            if failed or "answer" not in src:
                 raise StageError(f"{q.qid} was not answered in run {self.answers_from!r}")
             trace = {k: v for k, v in src.items() if k not in ("judge", "judge_error", "judged_at", "status")}
-            trace["status"] = "failed_search" if failed else "answered"
+            trace["status"] = "answered"
             trace["answers_from"] = self.answers_from
             write_json(path, trace)
         self.log(f"  answer: adopted {len(questions)} recorded answers from run {self.answers_from!r}")
@@ -856,12 +861,7 @@ class Run:
             if not path.exists():
                 raise StageError(f"{q.qid} has not been answered")
             trace = read_json(path)
-            if trace["status"] == "judged":
-                return
-            if trace["status"] == "failed_search":
-                trace["judge"] = {"score": 0.0, "label": "failed_search", "detail": {}, "calls": []}
-                trace["status"] = "judged"
-                write_json(path, trace)
+            if trace["status"] == "judged" and trace["judge"]["label"] != "failed_search":
                 return
             if trace["status"] != "answered":
                 raise StageError(f"{q.qid} is not answered (status {trace['status']})")
@@ -901,7 +901,7 @@ class Run:
             if not path.exists():
                 raise StageError(f"{pq['qid']} has no trace; the score must cover every planned question")
             trace = read_json(path)
-            if trace["status"] != "judged":
+            if trace["status"] != "judged" or trace["judge"]["label"] == "failed_search":
                 raise StageError(f"{pq['qid']} is not judged (status {trace['status']})")
             rows.append(trace_to_row(trace, getattr(self.bench, "row_extras", None)))
         return rows
@@ -952,7 +952,12 @@ class Run:
     def run(self, stages: list[str] | None = None) -> None:
         table = {"plan": self.plan, "ingest": self.ingest, "await": self.await_ready, "freeze": self.freeze,
                  "answer": self.answer, "judge": self.judge, "score": self.score}
-        for stage in stages or STAGES:
+        stages = stages or STAGES
+        if stages[0] != "plan":
+            if not (self.dir / "manifest.json").exists():
+                raise StageError("run `plan` first")
+            self.plan()  # validate the manifest and plan even for --stage answer, judge or score
+        for stage in stages:
             self.log(f"[{stage}]")
             table[stage]()
 

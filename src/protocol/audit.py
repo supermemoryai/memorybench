@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 from . import official
+from .context import format_profile
 from .ledger import read_ledger
 
 INGEST_KEYS = {"id", "content", "date", "metadata", "supportingContext", "dreaming", "taskType"}
@@ -117,6 +118,12 @@ def audit(run: Path) -> list[tuple[str, bool, str]]:
             no_context += 1
             continue
         outside = text.replace(t["context"], "{CONTEXT}")
+        if "profile" in t:
+            sections = manifest["config"].get("context", {}).get("profile_sections")
+            profile = format_profile(t["profile"]["response"], sections)
+            if profile:
+                heading = "Profile" if bench == "locomo" else "User profile"
+                outside = outside.replace(f"## {heading}\n{profile}\n\n{{CONTEXT}}", "{CONTEXT}", 1)
         official_q = t["question"]
         skeleton = outside.replace(official_q, "{QUESTION}")
         if t.get("question_date"):

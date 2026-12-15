@@ -14,9 +14,10 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from .ledger import read_ledger, verify_chain
+from .ledger import canonical, sha256_text, verify_chain
 from .llm import extract_text
 from .pipeline import safe_name, trace_to_row
+from .transport import response_error
 
 ALLOWED_SM_HEADERS = {"authorization", "content-type"}
 ALLOWED_SM_ROUTES = [
@@ -33,6 +34,37 @@ SECRET_RE = re.compile(r"(sm_[A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9_\-]{16,}|Bearer [
 
 def _read(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _index_ledger(path: Path, anchors: set[int], inspect: Callable[[dict], None] | None = None):
+    # A 10M ledger contains gigabytes of polling responses. Keep only the fields we cross-check.
+    book = {}
+
+    def index(rec):
+        if inspect:
+            inspect(rec)
+        seq = rec["seq"]
+        if rec["purpose"] == "ingest.add":
+            body = rec["request"]["body"]
+            document = (body.get("id"), body.get("date"), sha256_text(body.get("content", "")))
+            book[seq] = {"hash": rec["hash"], "document": document}
+        elif rec["purpose"] in ("search", "profile", "answer", "judge"):
+            book[seq] = rec
+        elif seq in anchors:
+            book[seq] = {"hash": rec["hash"]}
+
+    if not path.exists():
+        return {"ok": False, "error": "missing ledger", "records": 0}, book
+    return verify_chain(path, on_record=index), book
+
+
+def _success(rec: dict) -> bool:
+    return (rec["error"] is None and 200 <= (rec["response"]["status"] or 0) < 300
+            and not response_error(rec["kind"], rec["purpose"], rec["response"]["body"]))
+
+
+def _matches(call: dict | None, purpose: str, qid: str) -> bool:
+    return bool(call and call.get("purpose") == purpose and call["tags"].get("qid") == qid and _success(call))
 
 
 def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = None,
@@ -56,19 +88,21 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
     answers_dir = run_dir.parent / adopted if adopted else run_dir
     scores = _read(run_dir / "scores.json") if (run_dir / "scores.json").exists() else None
 
-    chain = verify_chain(run_dir / "ledger.jsonl")
-    check("ledger hash chain is intact", chain["ok"], chain.get("error", f"{chain['records']} records"))
-    ledger: dict[int, dict] = {}
-    store_ledger: dict[int, dict] = ledger
+    cfg = manifest["config"]
+    check("configuration matches the manifest hash", sha256_text(canonical(cfg)) == manifest["config_sha256"])
+    check("plan matches the manifest hash", sha256_text(canonical(plan)) == manifest["plan_sha256"])
+    check("run has final scores", scores is not None)
+    anchors = {anchor for anchor in ((freeze or {}).get("ledger_seq"), (scores or {}).get("ledger", {}).get("records"))
+               if anchor is not None}
     if reused:
-        store_chain = verify_chain(store_dir / "ledger.jsonl") if (store_dir / "ledger.jsonl").exists() else {"ok": False, "error": "missing"}
-        check(f"ledger of the ingesting run {reused!r} is intact", store_chain["ok"], store_chain.get("error", ""))
-        store_ledger = {rec["seq"]: rec for rec in read_ledger(store_dir / "ledger.jsonl")} if store_chain["ok"] else {}
-        check("the reused store is the one recorded when this run was planned",
-              freeze is not None and manifest["store"]["ledger_head"] == freeze["ledger_head"])
-        for rec in store_ledger.values():
+        def inspect_store(rec):
             if freeze and rec["purpose"] == "ingest.add" and rec["seq"] > freeze["ledger_seq"]:
                 late_ingest_store.append(rec["seq"])
+
+        store_chain, store_ledger = _index_ledger(store_dir / "ledger.jsonl", anchors, inspect_store)
+        check(f"ledger of the ingesting run {reused!r} is intact", store_chain["ok"], store_chain.get("error", ""))
+        check("the reused store is the one recorded when this run was planned",
+              freeze is not None and manifest["store"]["ledger_head"] == freeze["ledger_head"])
     secrets = 0
     bad_headers: list[int] = []
     bad_routes: list[int] = []
@@ -79,8 +113,9 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
     base = manifest["supermemory_api"]["base_url"].rstrip("/")
     # A run may declare undocumented search headers in its manifest (listed there as a deviation).
     declared = {h.lower() for h in manifest["supermemory_api"].get("undocumented_search_headers") or []}
-    for rec in read_ledger(run_dir / "ledger.jsonl"):
-        ledger[rec["seq"]] = rec
+
+    def inspect_call(rec):
+        nonlocal secrets
         if SECRET_RE.search(json.dumps(rec["request"]["headers"])):
             secrets += 1
         if rec["kind"] == "supermemory":
@@ -100,13 +135,17 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
                 early.append(rec["seq"])
             if rec["purpose"] == "ingest.add" and rec["seq"] > freeze["ledger_seq"]:
                 late_ingest.append(rec["seq"])
-        ok = rec["error"] is None and (rec["response"]["status"] or 599) < 400
+        ok = _success(rec)
         qid = rec["tags"].get("qid")
         if qid and ok and rec["purpose"] == "answer":
             answer_calls[qid] = answer_calls.get(qid, 0) + 1
         if qid and ok and rec["purpose"] == "search":
             search_calls[qid] = search_calls.get(qid, 0) + 1
 
+    chain, ledger = _index_ledger(run_dir / "ledger.jsonl", anchors, inspect_call)
+    check("ledger hash chain is intact", chain["ok"], chain.get("error", f"{chain['records']} records"))
+    if not reused:
+        store_ledger = ledger
     late_ingest += late_ingest_store
     for name, anchor, book in (("freeze", freeze, store_ledger), ("score", (scores or {}).get("ledger"), ledger)):
         if anchor:
@@ -135,7 +174,7 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
                 missing_docs += 1
                 continue
             lrec = store_ledger[d["ledger_seq"]]
-            if lrec["request"]["body"].get("id") != pd["id"] or lrec["request"]["body"].get("date") != pd["date"]:
+            if lrec.get("document") != (pd["id"], pd["date"], pd["sha256"]):
                 missing_docs += 1
         ready = (rec.get("ready") or {}).get("docs", {})
         for d in rec["docs"]:
@@ -147,15 +186,16 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
 
     qa_ledger = ledger
     if adopted:
-        a_chain = verify_chain(answers_dir / "ledger.jsonl") if (answers_dir / "ledger.jsonl").exists() else {"ok": False, "error": "missing"}
-        check(f"ledger of the answering run {adopted!r} is intact", a_chain["ok"], a_chain.get("error", ""))
-        qa_ledger = {rec["seq"]: rec for rec in read_ledger(answers_dir / "ledger.jsonl")} if a_chain["ok"] else {}
+        a_chain, qa_ledger = _index_ledger(answers_dir / "ledger.jsonl", {manifest["answers"]["ledger_seq"]})
+        check("the ledger of the answering run is intact", a_chain["ok"], a_chain.get("error", ""))
         at = qa_ledger.get(manifest["answers"]["ledger_seq"], {}).get("hash")
         check("the adopted answers are the ones recorded when this run was planned", at == manifest["answers"]["ledger_head"])
         check("a re-judging run made no search or reader calls", not reasked, str(reasked[:5]))
         answer_calls, search_calls = {}, {}
         for rec in qa_ledger.values():
-            ok = rec["error"] is None and (rec["response"]["status"] or 599) < 400
+            if "purpose" not in rec:
+                continue
+            ok = _success(rec)
             qid = rec["tags"].get("qid")
             if qid and ok and rec["purpose"] == "answer":
                 answer_calls[qid] = answer_calls.get(qid, 0) + 1
@@ -163,6 +203,14 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
                 search_calls[qid] = search_calls.get(qid, 0) + 1
 
     # Questions: every planned question has a trace that agrees with the ledger.
+    def requested_model(role: str, model: str) -> str:
+        provider = cfg["providers"][cfg[role]["provider"]]
+        return provider.get("model_prefix", "") + model
+
+    reader_model = requested_model("reader", cfg["reader"]["model"])
+    protocol = manifest["provenance"].get("official_protocol", {})
+    primary = cfg.get("benchmark", {}).get("judge_model_override") or protocol.get("judge_model")
+    judge_models = {requested_model("judge", m) for m in (primary, protocol.get("judge_fallback_model")) if m}
     rows: list[dict] = []
     problems: list[str] = []
     multi_answer = [q for q, n in answer_calls.items() if n > 1]
@@ -176,27 +224,45 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
         if t.get("status") != "judged":
             problems.append(f"{pq['qid']}: status {t.get('status')}")
             continue
-        if t["judge"]["label"] != "failed_search":
-            s = qa_ledger.get(t["search"]["ledger_seq"])
-            if not s or s["request"]["body"] != t["search"]["request"] or s["response"]["body"] != t["search"]["response"]:
-                problems.append(f"{pq['qid']}: search trace does not match ledger")
-            elif declared or "reference_date" in t["search"]:
-                sent = {k.lower(): v for k, v in s["request"]["headers"].items() if k.lower() in declared}
-                ref = t["search"].get("reference_date")
-                if sent != ({ref["header"].lower(): ref["value"]} if ref else {}):
-                    problems.append(f"{pq['qid']}: reference-date header in the ledger differs from the trace")
-            a = qa_ledger.get(t["answer"]["ledger_seq"])
-            if not a or a["request"]["body"] != t["answer"]["request"]:
-                problems.append(f"{pq['qid']}: answer trace does not match ledger")
-            elif extract_text(a["response"]["body"]) != t["answer"]["response_text"]:
-                problems.append(f"{pq['qid']}: answer text does not match ledger")
-            prompt_text = "\n".join(m["content"] for m in t["answer"]["request"]["messages"] if isinstance(m["content"], str))
-            if t["context"] not in prompt_text:
-                problems.append(f"{pq['qid']}: reader prompt does not contain the recorded context")
-            for c in t["judge"]["calls"]:
-                j = ledger.get(c["ledger_seq"])
-                if not j or j["request"]["body"] != c["request"]:
-                    problems.append(f"{pq['qid']}: judge trace does not match ledger")
+        if t["judge"]["label"] == "failed_search":
+            problems.append(f"{pq['qid']}: infrastructure failure scored as an answer")
+            continue
+        if "answer" not in t:
+            problems.append(f"{pq['qid']}: missing answer")
+            continue
+        if not adopted and cfg.get("recall", {}).get("profile") and "profile" not in t:
+            problems.append(f"{pq['qid']}: missing requested profile")
+        if "profile" in t:
+            profile = t["profile"]
+            rec = qa_ledger.get(profile["ledger_seq"])
+            if not _matches(rec, "profile", pq["qid"]) or rec["response"]["body"] != profile["response"]:
+                problems.append(f"{pq['qid']}: profile trace does not match ledger")
+        s = qa_ledger.get(t["search"]["ledger_seq"])
+        if (not _matches(s, "search", pq["qid"]) or s["request"]["body"] != t["search"]["request"]
+                or s["response"]["body"] != t["search"]["response"]):
+            problems.append(f"{pq['qid']}: search trace does not match ledger")
+        elif declared or "reference_date" in t["search"]:
+            sent = {k.lower(): v for k, v in s["request"]["headers"].items() if k.lower() in declared}
+            ref = t["search"].get("reference_date")
+            if sent != ({ref["header"].lower(): ref["value"]} if ref else {}):
+                problems.append(f"{pq['qid']}: reference-date header in the ledger differs from the trace")
+        a = qa_ledger.get(t["answer"]["ledger_seq"])
+        if not _matches(a, "answer", pq["qid"]) or a["request"]["body"] != t["answer"]["request"]:
+            problems.append(f"{pq['qid']}: answer trace does not match ledger")
+        elif a["request"]["body"].get("model") != reader_model:
+            problems.append(f"{pq['qid']}: reader model differs from the manifest")
+        elif extract_text(a["response"]["body"]) != t["answer"]["response_text"]:
+            problems.append(f"{pq['qid']}: answer text does not match ledger")
+        prompt_text = "\n".join(m["content"] for m in t["answer"]["request"]["messages"] if isinstance(m["content"], str))
+        if t["context"] not in prompt_text:
+            problems.append(f"{pq['qid']}: reader prompt does not contain the recorded context")
+        for c in t["judge"]["calls"]:
+            j = ledger.get(c["ledger_seq"])
+            if (not _matches(j, "judge", pq["qid"]) or j["request"]["body"] != c["request"]
+                    or extract_text(j["response"]["body"]) != c["response_text"]):
+                problems.append(f"{pq['qid']}: judge trace does not match ledger")
+            elif judge_models and c["request"].get("model") not in judge_models:
+                problems.append(f"{pq['qid']}: judge model differs from the manifest")
         rows.append(trace_to_row(t, row_extras))
     check("every planned question has a judged trace consistent with the ledger", not problems,
           "; ".join(problems[:5]) + (f" (+{len(problems) - 5} more)" if len(problems) > 5 else ""))

@@ -1,8 +1,8 @@
 """HTTP layer. Every attempt, including every retry, is written to the ledger.
 
-Retries exist only for infrastructure conditions (connection errors, 408/425/429,
-5xx). A response is never retried because of what it says, so the harness cannot
-re-ask a question until it gets an answer it likes.
+Retries cover connection failures, transient HTTP statuses and malformed or
+failed provider responses. The harness never retries based on the correctness
+of an answer or judgment.
 """
 
 from __future__ import annotations
@@ -29,6 +29,40 @@ KEPT_RESPONSE_HEADERS = {
     "openai-processing-ms",
     "openai-version",
 }
+
+
+def response_error(kind: str, purpose: str, body: Any) -> str | None:
+    """An HTTP success can still carry a provider error instead of a result."""
+    if isinstance(body, dict) and (body.get("error") or body.get("type") == "error"):
+        return "provider returned an error object"
+    if purpose == "search" and (not isinstance(body, dict) or not isinstance(body.get("results"), list)):
+        return "missing search results"
+    if kind != "llm":
+        return None
+    if not isinstance(body, dict) or body.get("status") in ("failed", "cancelled"):
+        return "invalid model response"
+    if isinstance(body.get("output"), list):
+        # The official ATM judge handles Responses API refusals and empty replies itself.
+        return None
+    if isinstance(body.get("content"), list):  # Anthropic Messages
+        if body.get("stop_reason") == "refusal":
+            return None
+        if not any(isinstance(block, dict) and block.get("type") == "text"
+                   and isinstance(block.get("text"), str) and block["text"].strip() for block in body["content"]):
+            return "empty model message"
+        return None
+    choices = body.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return "missing model choice"
+    choice = choices[0]
+    if choice.get("error") or choice.get("finish_reason") == "error":
+        return "provider returned an error in the completion"
+    message = choice.get("message")
+    if not isinstance(message, dict) or message.get("error"):
+        return "missing or failed model message"
+    if not message.get("refusal") and not (isinstance(message.get("content"), str) and message["content"].strip()):
+        return "empty model message"
+    return None
 
 
 class CallFailed(Exception):
@@ -133,6 +167,8 @@ class Transport:
             started = time.monotonic()
             a = attempt()
             latency_ms = round((time.monotonic() - started) * 1000, 1)
+            if a.error is None and a.status is not None and 200 <= a.status < 300:
+                a.error = response_error(kind, purpose, a.body)
             resp_headers = {k.lower(): v for k, v in (a.headers or {}).items() if k.lower() in KEPT_RESPONSE_HEADERS}
             seq = self.ledger.append(
                 {
@@ -147,7 +183,7 @@ class Transport:
                 }
             )
             seqs.append(seq)
-            if a.error is None and a.status is not None and a.status < 400:
+            if a.error is None and a.status is not None and 200 <= a.status < 300:
                 return CallResult(status=a.status, body=a.body, seq=seq, seqs=seqs, latency_ms=latency_ms,
                                   request_body=a.request.get("body"))
             last_status, last_body = a.status, a.body
@@ -156,7 +192,8 @@ class Transport:
                 break
             self._sleep(self._delay(n, resp_headers))
         raise CallFailed(
-            f"{kind}/{purpose} failed after {len(seqs)} attempt(s); last status {last_status}",
+            f"{kind}/{purpose} failed after {len(seqs)} attempt(s); last status {last_status}"
+            + (f" ({a.error})" if a.error else ""),
             status=last_status,
             seqs=seqs,
             body=last_body,

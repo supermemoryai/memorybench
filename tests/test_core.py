@@ -138,22 +138,95 @@ def test_transient_search_error_is_retried_and_logged(toy):
     assert verify_run(run.dir, agg)["ok"]
 
 
-def test_search_that_keeps_failing_is_scored_zero_and_stays_in_the_denominator(toy):
-    run, _, _ = toy(sm=FakeSupermemory(fail_plan=[(r"/search$", 500)] * 3),
-                    cfg_edit=lambda c: c.setdefault("answer", {}).update(concurrency=1))
+@pytest.mark.parametrize("status,attempts", [(401, 1), (429, 3), (503, 3)])
+def test_failed_search_stops_scoring_and_only_retries_missing_question(toy, status, attempts):
+    run, sm, llm = toy(sm=FakeSupermemory(fail_plan=[(r"/search$", status)] * attempts),
+                       cfg_edit=lambda c: c.update(answer={"concurrency": 1}))
+    with pytest.raises(StageError, match="q1"):
+        run.run()
+    assert not (run.dir / "scores.json").exists()
+    assert len(llm.requests) == 3
+    assert not verify_run(run.dir, agg)["ok"]
+    before = len(sm.requests)
     run.run()
-    scores = json.loads((run.dir / "scores.json").read_text())
-    assert scores["n_questions"] == 4 and scores["n_failed_search_scored_zero"] == 1
-    assert scores["n_failed_search_scored_zero"] == 1
-    assert scores["results"]["n"] == 4
-    failed = [json.loads(p.read_text()) for p in (run.dir / "questions").glob("*.json")]
-    failed = [t for t in failed if t["judge"]["label"] == "failed_search"]
-    assert len(failed) == 1 and failed[0]["judge"]["score"] == 0.0
-    # Re-running the stage does not give the failed question another try.
-    run.answer()
-    run.judge()
-    assert json.loads((run.dir / "scores.json").read_text())["n_failed_search_scored_zero"] == 1
+    assert len(sm.requests) == before + 1
+    assert json.loads((run.dir / "scores.json").read_text())["results"] == {"n": 4, "accuracy": 0.75}
     assert verify_run(run.dir, agg)["ok"]
+
+
+@pytest.mark.parametrize("stage,payload", [
+    ("answer", {"error": {"code": 503}}),
+    ("answer", {"content": [{"type": "thinking", "thinking": "unfinished"}]}),
+    ("answer", {"choices": [{"message": {"content": ""}}]}),
+    ("answer", {"choices": [{"finish_reason": "error", "message": {"content": "partial"}}]}),
+    ("judge", {"error": {"code": 429}}),
+    ("judge", {"choices": []}),
+])
+def test_provider_error_inside_http_success_is_resumable(toy, monkeypatch, stage, payload):
+    import httpx
+
+    run, sm, llm = toy()
+    original = llm.handle
+
+    def fail(request):
+        if json.loads(request.content)["model"] == ("fake-reader" if stage == "answer" else "toy-judge"):
+            return httpx.Response(200, json=payload)
+        return original(request)
+
+    monkeypatch.setattr(llm, "handle", fail)
+    with pytest.raises(StageError, match="failed"):
+        run.run()
+    assert not (run.dir / "scores.json").exists()
+    assert all(r["error"] for r in read_ledger(run.dir / "ledger.jsonl") if r["purpose"] == stage)
+    monkeypatch.setattr(llm, "handle", original)
+    run.run()
+    assert sum(r.url.path.endswith("/search") for r in sm.requests) == 4
+    assert verify_run(run.dir, agg)["ok"]
+
+
+def test_failure_of_optional_profile_preserves_successful_search(toy):
+    run, sm, _ = toy(sm=FakeSupermemory(fail_plan=[(r"/profile$", 401)]),
+                     cfg_edit=lambda c: c.update(recall={"profile": True}))
+    with pytest.raises(StageError):
+        run.run()
+    run.run()
+    assert sum(r.url.path.endswith("/search") for r in sm.requests) == 4
+    assert verify_run(run.dir, agg)["ok"]
+
+
+@pytest.mark.parametrize("stage", ["answer", "judge", "score"])
+def test_partial_resume_checks_settings_before_calls(toy, stage):
+    run, sm, llm = toy()
+    run.run(["plan", "ingest", "await", "freeze"])
+    def change(cfg):
+        if stage == "judge":
+            cfg["benchmark"] = {"judge_model_override": "other"}
+            cfg["judge"]["override_rationale"] = "test"
+        else:
+            cfg["reader"]["model"] = "other"
+    resumed, _, _ = toy(sm=sm, llm=llm, cfg_edit=change)
+    with pytest.raises(StageError, match="configuration differs"):
+        resumed.run([stage])
+    assert not llm.requests
+
+
+def test_verify_rejects_legacy_failed_search_and_edited_manifest(toy):
+    run, _, _ = toy()
+    run.run()
+    path = run.dir / "questions" / "q4.json"
+    trace = json.loads(path.read_text())
+    trace["judge"]["label"] = "failed_search"
+    path.write_text(json.dumps(trace))
+    assert not verify_run(run.dir, agg)["ok"]
+    trace["judge"]["label"] = False
+    path.write_text(json.dumps(trace))
+    manifest = run.dir / "manifest.json"
+    data = json.loads(manifest.read_text())
+    data["config"]["reader"]["model"] = "other"
+    manifest.write_text(json.dumps(data))
+    failed = [c for c in verify_run(run.dir, agg)["checks"] if not c["ok"]]
+    assert any("manifest hash" in c["check"] for c in failed)
+    assert any("reader model" in c["detail"] for c in failed)
 
 
 def test_completed_questions_are_never_asked_again(toy):
@@ -621,3 +694,22 @@ def test_format_profile_section_filter():
     with pytest.raises(ValueError, match="profile_sections"):
         format_profile(body, sections=["bogus"])
 
+
+
+def test_static_profiles_count_as_context_but_extra_prompt_text_is_detected(toy):
+    from protocol.audit import audit
+
+    run, _, _ = toy()
+    run.run()
+    for i, path in enumerate((run.dir / "questions").glob("*.json")):
+        trace = json.loads(path.read_text())
+        profile = {"static": [{"memory": f"note {i}"}]}
+        trace["profile"] = {"response": {"profile": profile}}
+        message = trace["answer"]["request"]["messages"][0]
+        message["content"] = message["content"].replace(
+            trace["context"], f"## User profile\n### Long-term facts\n- note {i}\n\n" + trace["context"])
+        path.write_text(json.dumps(trace))
+    assert all(ok for _, ok, _ in audit(run.dir))
+    message["content"] += "additional instruction"
+    path.write_text(json.dumps(trace))
+    assert not all(ok for _, ok, _ in audit(run.dir))
