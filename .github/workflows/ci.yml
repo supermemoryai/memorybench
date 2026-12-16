@@ -80,6 +80,9 @@ jobs:
       - name: Build container image
         run: docker build --build-arg GIT_SHA=${{ github.sha }} -t memorybench-ci:test .
 
+      - name: Test recovery with the pinned LongMemEval-V2 harness
+        run: docker run --rm --network none -i memorybench-ci:test /opt/lmev2-venv/bin/python - < tests/lme_v2_recovery.py
+
       - name: Smoke-test container entrypoint
         run: |
           docker run --rm memorybench-ci:test /opt/protocol-venv/bin/python -m protocol.cli --help >/dev/null

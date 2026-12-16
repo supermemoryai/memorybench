@@ -21,7 +21,7 @@ class CloudMemory(Memory):
         params = memory_params or {}
         # The official harness builds one instance per distinct evaluation history.
         # A fresh namespace prevents a different question's history entering search.
-        self.namespace = f"lme-v2-{uuid.uuid4().hex}"
+        self.namespace = params.get("namespace") or f"lme-v2-{uuid.uuid4().hex}"
         self.documents = 0
         self.max_attempts = int(params.get("max_attempts", 12))
         self.first_poll_seconds = float(params.get("first_poll_seconds", 10.0))

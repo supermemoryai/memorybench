@@ -1,10 +1,17 @@
 # LongMemEval-V2
 
-MemoryBench registers a Supermemory Cloud backend (`cloud_memory.py`) with the [authors' Python harness](https://github.com/xiaowu0162/LongMemEval-V2/tree/2cc8c540bdb87fe6761629b585e727e1c4704520). The harness selects the history for each question, constructs the reader prompt (including question screenshots), applies the Qwen token budget, times retrieval, calls the reader, and scores each answer with the released evaluator. The [dataset](https://huggingface.co/datasets/xiaowu0162/longmemeval-v2/tree/f152293e235517d504809563c833d7190b8c713b) and harness are pinned.
+MemoryBench registers a Supermemory Cloud backend (`cloud_memory.py`) with the [authors' Python harness](https://github.com/xiaowu0162/LongMemEval-V2/tree/2cc8c540bdb87fe6761629b585e727e1c4704520). MemoryBench checkpoints each stage and calls the authors’ functions for prompt construction (including question screenshots), Qwen token limits, retrieval timing, reader requests, evaluation and score aggregation. The [dataset](https://huggingface.co/datasets/xiaowu0162/longmemeval-v2/tree/f152293e235517d504809563c833d7190b8c713b) and harness are pinned.
 
-The backend indexes trajectory goals, outcomes, actions, URLs, thoughts, and accessibility trees as text, searches by question text, and returns ranked hybrid search results (`--search-limit`, default `10`; `--include-related` optional). Trajectory screenshots are excluded from the index. Each backend instance gets a fresh Cloud namespace; the upstream harness shares it across questions with a common ordered history and builds independent instances for questions with different histories. Transient `408`/`429`/`5xx` and transport errors are retried with `Retry-After` / exponential backoff.
+The backend indexes trajectory goals, outcomes, actions, URLs, thoughts, and accessibility trees as text, searches by question text, and returns ranked hybrid search results (`--search-limit`, default `10`; `--include-related` optional). Trajectory screenshots are excluded from the index. A new run gets a fresh Cloud namespace. Questions share it if every ordered history is identical. Otherwise each question gets its own namespace. Resuming reuses the original namespaces. Transient `408`/`429`/`5xx` and transport errors are retried with `Retry-After` / exponential backoff.
 
-Each chunk has a stable ID within its history. The reader receives linked memories when you enable `--include-related`. Direct OpenAI readers use `max_completion_tokens`. GPT-5 and o-series readers use their default sampling settings. Any empty reader response fails the run, including full runs.
+Each chunk has a stable ID within its history. The reader receives linked memories when you enable `--include-related`. Direct OpenAI readers use `max_completion_tokens`. GPT-5 and o-series readers use their default sampling settings. An empty response gets one retry. If the reader still fails, the run stops before publishing scores. A nonempty answer is kept even when it scores zero.
+
+## Resume an interrupted run
+
+- In Cloud, run the same workflow with the same `run_id`, settings and `force=false`.
+- Locally, repeat the command with the same `--output` and add `--allow-existing`. Use a new directory to change the reader, judge, question selection or retrieval settings.
+- Keep `v2_state/` with the run. It records completed trajectories, retrieved prompts, nonempty answers and judgments. A retry skips each saved step. An interrupted trajectory can repeat uploads using the same document IDs.
+- For an older run, recovery imports saved prompts and nonempty results from `prompt_rows.jsonl` and `per_question.jsonl`. An older run that stopped before saving any prompts has no record of the ingestion progress.
 
 ## Run on the Cloud Runner
 
@@ -34,4 +41,4 @@ memorybench longmemeval-v2 --domain web --tier small --limit 2 --output data/run
 uv run --script src/benchmarks/longmemeval-v2/run.py --domain web --tier small --limit 2 --output data/runs/v2-web-2
 ```
 
-`--limit` keeps the complete released history for each selected question. Only `--smoke` shortens histories (1 trajectory per question, 2 questions: multiple choice + image QA). Use `--all` explicitly for a complete domain. Each invocation writes `scope.json`, `runtime_inputs/`, `per_question.jsonl`, and `aggregated_metrics.json`.
+`--limit` keeps the complete released history for each selected question. Only `--smoke` shortens histories (1 trajectory per question, 2 questions: multiple choice + image QA). Use `--all` explicitly for a complete domain. Each run records `scope.json` and `runtime_inputs/`. Completed runs include `per_question.jsonl`, `aggregated_metrics.json` and `scores.json`.
