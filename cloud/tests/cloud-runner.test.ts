@@ -411,6 +411,54 @@ describe("R2RunSyncClient", () => {
     expect(readFileSync(join(dstDir, "report", "index.html"), "utf8")).toBe("<html>ok</html>")
   })
 
+  test("retries the failed read only, including disconnects during the response body", async () => {
+    const calls: string[] = []
+    const parts = ["ledger.jsonl.chunks/000001.part", "ledger.jsonl.chunks/000002.part"]
+    const sync = new R2RunSyncClient({
+      runId: "resume",
+      callbackOrigin: "https://runner.example.com",
+      internalSecret: "secret",
+      fetchImpl: (async (input) => {
+        const name = String(input).split("/").pop()!
+        calls.push(name)
+        const count = calls.filter((v) => v === name).length
+        if (name === "list") {
+          if (count === 1) throw new TypeError("connection reset")
+          return Response.json({ files: parts })
+        }
+        if (name === "000002.part" && count === 1) {
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.error(new Error("disconnected"))
+              },
+            })
+          )
+        }
+        return new Response(name === "000001.part" ? "head" : "tail")
+      }) as typeof fetch,
+    })
+    const dir = makeTempDir("retry-")
+    await sync.restoreRunDir(dir)
+    expect(calls).toEqual(["list", "list", "000001.part", "000002.part", "000002.part"])
+    expect(readFileSync(join(dir, "ledger.jsonl"), "utf8")).toBe("headtail")
+  })
+
+  test.each([401, 404, 429, 503])("bounds retries on restore status %i", async (status) => {
+    let calls = 0
+    const sync = new R2RunSyncClient({
+      runId: "resume",
+      callbackOrigin: "https://runner.example.com",
+      internalSecret: "secret",
+      fetchImpl: (async (_input) => {
+        calls++
+        return new Response(null, { status, headers: { "Retry-After": "0" } })
+      }) as typeof fetch,
+    })
+    await expect(sync.restoreRunDir(makeTempDir("retry-"))).rejects.toThrow(String(status))
+    expect(calls).toBe(status === 429 || status === 503 ? 4 : 1)
+  })
+
   test("a legacy ledger survives two restores and a shorter forced restart uses fresh storage", async () => {
     const secret = "test-secret"
     const mock = createMockR2Fetch(secret)
@@ -478,6 +526,33 @@ describe("R2RunSyncClient", () => {
     expect(resumed.checkpointAdvanced).toBe(true)
   })
 
+  test("restores only published V2 checkpoints and counts new work after a cold start", async () => {
+    const mock = createMockR2Fetch("secret")
+    const cfg = {
+      runId: "v2",
+      callbackOrigin: "https://runner.example.com",
+      internalSecret: "secret",
+      fetchImpl: mock.fetchImpl,
+    }
+    const source = makeTempDir("v2-")
+    mkdirSync(join(source, "v2_state"))
+    writeFileSync(join(source, "v2_state/history-shared.json"), '{"ready":1}')
+    writeFileSync(join(source, "v2_state/prompt-0.json"), '{"question_id":"q1"}')
+    writeFileSync(join(source, "v2_state/answer-0.json.tmp"), "{")
+    const first = new R2RunSyncClient(cfg)
+    expect(await first.syncRunDir(source)).toBe(2)
+    expect(first.checkpointAdvanced).toBe(true)
+    const dest = makeTempDir("v2-resumed-")
+    const resume = new R2RunSyncClient(cfg)
+    expect(await resume.restoreRunDir(dest)).toBe(2)
+    expect(existsSync(join(dest, "v2_state/answer-0.json.tmp"))).toBe(false)
+    expect(await resume.syncRunDir(dest)).toBe(0)
+    expect(resume.checkpointAdvanced).toBe(false)
+    writeFileSync(join(dest, "v2_state/answer-0.json"), '{"response_raw":"A"}')
+    await resume.syncRunDir(dest)
+    expect(resume.checkpointAdvanced).toBe(true)
+  })
+
   test("five stalled launches stop recovery and progress never extends the total cap", () => {
     const run = { attempts: 5, maxRetries: 50 } as StoredRunRecord
     expect(recoveryExhausted(run)).toBe(true)
@@ -539,6 +614,36 @@ describe("R2RunSyncClient", () => {
 })
 
 describe("createContainerApp end-to-end", () => {
+  test("a missing listed file stops restore without uploading a partial checkpoint", async () => {
+    const requests: string[] = []
+    const app = createContainerApp({
+      runsDir: makeTempDir("incomplete-"),
+      fetchImpl: (async (input, init) => {
+        const req = new Request(input, init)
+        const name = new URL(req.url).pathname.split("/").pop()
+        requests.push(req.method + " " + name)
+        if (name === "list") return Response.json({ files: ["scope.json", "run_args.json"] })
+        if (name === "scope.json") return Response.json({ questions: 2 })
+        return new Response("missing", { status: 404 })
+      }) as typeof fetch,
+    })
+    await app.fetch(
+      new Request("http://container/start", {
+        method: "POST",
+        body: JSON.stringify({
+          request: { runId: "partial", benchmark: "longmemeval-v2" },
+          callbackOrigin: "https://runner.example.com",
+          internalSecret: "secret",
+        }),
+      })
+    )
+    await app.waitForIdle()
+    await app.flushSync()
+    expect(app.getProgress()?.status).toBe("failed")
+    expect(app.getProgress()?.error).toContain("run_args.json (404)")
+    expect(requests).toEqual(["GET list", "GET scope.json", "GET run_args.json"])
+  })
+
   test.each(["none", "verify", "audit", "report"])(
     "restores and checks a Python BEAM run with failure in %s",
     async (failure) => {
@@ -595,12 +700,23 @@ exit 1
         contentType: "application/json",
       })
 
+      let checkpointReads = 0
       const app = createContainerApp({
         repoRoot: fakeRepo,
         runsDir,
         syncIntervalMs: 50,
         gitSha: "abc1234",
-        fetchImpl: mock.fetchImpl,
+        fetchImpl: (async (input, init) => {
+          if (
+            failure === "none" &&
+            String(input).endsWith("/checkpoint.json") &&
+            !init?.method &&
+            ++checkpointReads === 1
+          ) {
+            return new Response("temporarily unavailable", { status: 503 })
+          }
+          return mock.fetchImpl(input, init)
+        }) as typeof fetch,
         pythonBin: fakePythonPath,
       })
 
@@ -657,6 +773,7 @@ exit 1
       expect(status.verification?.auditOk).toBe(failure !== "audit")
       expect(status.verification?.reportGenerated).toBe(failure !== "report")
 
+      if (failure === "none") expect(checkpointReads).toBe(2)
       const pyCalls = readFileSync(recordedCallsPath, "utf8").trim().split("\n")
       expect(pyCalls[0]).toBe("-m protocol.cli fetch --source beam_code")
       expect(pyCalls[1]).toBe("-m protocol.cli fetch --source beam_chats --prefix chats/100K/")

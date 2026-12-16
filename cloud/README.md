@@ -75,6 +75,8 @@ gh workflow run benchmark-run.yml \
 ### Resuming or restarting a run
 
 - **Resume:** Re-run with the exact same `run_id` and `force=false`. The container pulls its last R2 checkpoint (including chunked `ledger.jsonl` segments) and continues where it left off.
+- **Storage reads** get up to four attempts for timeouts, dropped connections, rate limits and server errors. The runner retries only the affected list, file or ledger part. If recovery still fails, the checkpoint stays in storage. Fix missing files or access errors before resuming.
+- **LongMemEval-V2** reuses each saved history, prompt, answer and judgment. A cold restart can repeat work since the last successful sync. See [V2 recovery](../src/benchmarks/longmemeval-v2/README.md#resume-an-interrupted-run).
 - **Restart from scratch** with `force=true` after the active run ends. The worker assigns fresh storage and namespaces. The same run ID and report URLs now refer to the new attempt.
 - **Automatic recovery:** If Cloudflare recycles the container mid-run, the Worker's 60-second heartbeat boots a fresh container and resumes from R2 automatically until five launches pass without a new ingestion, freeze or question checkpoint. The default total limit is 50 launches. Python errors and failed protocol checks stop the run immediately.
 
@@ -124,6 +126,7 @@ The worker keeps the current run record under `runs/<runId>/record.json`. Forced
 | `plan.json` | Frozen document and question list |
 | `freeze.json` | Ledger sequence proving ingest finished before search |
 | `ingest/<container>.json` | Per-conversation ingested doc IDs and timestamps |
+| `v2_state/` | LongMemEval-V2 history progress, prompts, answers and results |
 | `questions/<qid>.json` | Per-question retrieval, reader answer, and judge score |
 | `ledger.jsonl` (or `ledger.jsonl.chunks/*`) | Append-only hash-chained log of every HTTP call (automatically chunked under Cloudflare's 100 MiB upload cap for BEAM 10M) |
 | `official/` | Export formatted for upstream evaluation scripts |

@@ -32,6 +32,9 @@ export interface FileStamp {
 // a poll timestamp must not reset the retry budget.
 function checkpointProgress(relPath: string, bytes: Uint8Array): number {
   if (relPath === "freeze.json") return 1
+  if (relPath.startsWith("v2_state/history-"))
+    return JSON.parse(new TextDecoder().decode(bytes)).ready
+  if (/^v2_state\/(prompt|answer|result)-\d+\.json$/.test(relPath)) return 1
   if (!/^(ingest|questions)\/.+\.json$/.test(relPath)) return 0
   const data = JSON.parse(new TextDecoder().decode(bytes))
   if (relPath.startsWith("questions/")) {
@@ -108,15 +111,51 @@ export class R2RunSyncClient {
     this.chunkMaxBytes = config.chunkMaxBytes ?? DEFAULT_CHUNK_MAX_BYTES
   }
 
-  // Pulls previously synced run artifacts from R2 so restarts resume from checkpoint.
-  async restoreRunDir(runDir: string): Promise<number> {
-    const res = await this.fetchFn(`${this.baseUrl}/list`, { headers: this.headers })
-    if (res.status === 404) return 0
-    if (!res.ok) {
-      throw new Error(`R2 list failed (${res.status}): ${await res.text()}`)
+  // Retry one idempotent GET, including the body read. A dropped stream must not
+  // append half a chunk or restart a multi-gigabyte download from part one.
+  private async read(path: string): Promise<Uint8Array> {
+    const attempts = 4
+    for (let attempt = 1; ; attempt++) {
+      let response: Response | undefined
+      try {
+        response = await this.fetchFn(this.baseUrl + "/" + path, {
+          headers: this.headers,
+          signal: AbortSignal.timeout(60_000),
+        })
+        if (response.ok) return new Uint8Array(await response.arrayBuffer())
+        await response.body?.cancel()
+      } catch (cause) {
+        if (attempt === attempts) throw new Error("R2 read failed for " + path, { cause })
+      }
+
+      const status = response?.status
+      if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+        throw new Error("R2 read failed for " + path + " (" + status + ")")
+      }
+      if (attempt === attempts) {
+        throw new Error(
+          "R2 read failed for " + path + " (" + status + ") after " + attempts + " attempts"
+        )
+      }
+      const retryAfter = Number(response?.headers.get("retry-after") ?? NaN)
+      const delay =
+        Number.isFinite(retryAfter) && retryAfter >= 0
+          ? Math.min(retryAfter * 1000, 15_000)
+          : 500 * 2 ** (attempt - 1)
+      await Bun.sleep(delay)
     }
-    const body = (await res.json()) as { files?: string[] }
-    const files = body.files ?? []
+  }
+
+  private readFile(relPath: string) {
+    return this.read("files/" + encodeURI(relPath))
+  }
+
+  // Even a new run gets a valid, empty listing. A missing or invalid list is not a fresh run.
+  async restoreRunDir(runDir: string): Promise<number> {
+    const { files } = JSON.parse(new TextDecoder().decode(await this.read("list"))) as {
+      files: string[]
+    }
+    if (!Array.isArray(files)) throw new Error("Invalid R2 listing")
     mkdirSync(runDir, { recursive: true })
     const rootResolved = resolve(runDir)
 
@@ -155,13 +194,7 @@ export class R2RunSyncClient {
       const fd = openSync(target, "w")
       try {
         for (const chunk of chunks) {
-          const chunkRes = await this.fetchFn(`${this.baseUrl}/files/${encodeURI(chunk.relPath)}`, {
-            headers: this.headers,
-          })
-          if (!chunkRes.ok) {
-            throw new Error(`R2 chunk restore failed for ${chunk.relPath} (${chunkRes.status})`)
-          }
-          const bytes = new Uint8Array(await chunkRes.arrayBuffer())
+          const bytes = await this.readFile(chunk.relPath)
           if (bytes.length > 0) {
             let offset = 0
             while (offset < bytes.length)
@@ -181,12 +214,7 @@ export class R2RunSyncClient {
       if (chunkGroups.has(relPath)) continue
       const target = resolve(rootResolved, relPath)
       if (!target.startsWith(rootResolved + sep)) continue
-      const fileRes = await this.fetchFn(`${this.baseUrl}/files/${encodeURI(relPath)}`, {
-        headers: this.headers,
-      })
-      if (!fileRes.ok)
-        throw new Error("R2 checkpoint restore failed for " + relPath + " (" + fileRes.status + ")")
-      const bytes = new Uint8Array(await fileRes.arrayBuffer())
+      const bytes = await this.readFile(relPath)
       mkdirSync(dirname(target), { recursive: true })
       writeFileSync(target, bytes)
       const st = statSync(target)
@@ -253,7 +281,8 @@ export class R2RunSyncClient {
     let uploadedCount = 0
     for (const fullPath of files) {
       const relPath = relative(runDir, fullPath).split(sep).join("/")
-      if (!isSafeRelPath(relPath) || CHUNK_PATH_RE.test(relPath)) continue
+      if (!isSafeRelPath(relPath) || CHUNK_PATH_RE.test(relPath) || relPath.endsWith(".tmp"))
+        continue
       const st = statSync(fullPath)
       if (APPEND_ONLY_FILES.has(relPath)) {
         uploadedCount += await this.syncAppendOnlyFile(fullPath, relPath, st.size)
