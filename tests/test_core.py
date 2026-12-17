@@ -108,6 +108,55 @@ def test_await_waits_until_every_document_is_processed_and_has_formed_memories(t
     assert {d["status"] for d in ready.values()} == {"done"} and {d["dreamingStatus"] for d in ready.values()} == {"done"}
 
 
+def test_await_limits_sleep_and_stops_before_another_poll(toy, monkeypatch):
+    def configure(cfg):
+        cfg["run"]["subset"] = {"unit_keys": ["alice"]}
+        cfg["ingest"].update(timeout_minutes=1, poll_seconds=90)
+
+    run, sm, _ = toy(sm=FakeSupermemory(polls_until_done=2), cfg_edit=configure)
+    run.run(["plan", "ingest"])
+    sleeps = []
+    monkeypatch.setattr("time.monotonic", lambda: sum(sleeps))
+    monkeypatch.setattr(run, "_sleep", sleeps.append)
+    with pytest.raises(StageError, match=r"alice.*timeout.*s1.*s2"):
+        run.await_ready()
+    assert sleeps == [60]
+    assert sum(r.url.path.endswith("/list/documents") for r in sm.requests) == 1
+    assert not json.loads((run.dir / "ingest" / "alice.json").read_text()).get("ready")
+
+
+def test_await_checks_deadline_between_status_pages(toy, monkeypatch):
+    import httpx
+
+    def configure(cfg):
+        cfg["run"]["subset"] = {"unit_keys": ["alice"]}
+        cfg["ingest"]["timeout_minutes"] = 1
+
+    run, sm, _ = toy(cfg_edit=configure)
+    run.run(["plan", "ingest"])
+    pages = []
+    original = sm.handle
+
+    def slow_page(request):
+        pages.append(request)
+        if len(pages) == 1:
+            return httpx.Response(200, json={"documents": [], "pagination": {"nextCursor": "0", "hasMore": True}})
+        return original(request)
+
+    monkeypatch.setattr(sm, "handle", slow_page)
+    monkeypatch.setattr("time.monotonic", lambda: len(pages) * 60)
+    with pytest.raises(StageError, match=r"alice.*timeout"):
+        run.await_ready()
+    assert len(pages) == 1
+
+
+def test_await_surfaces_status_api_errors(toy):
+    run, _, _ = toy(sm=FakeSupermemory(fail_plan=[(r"/list/documents$", 401)]))
+    with pytest.raises(StageError, match=r"ingest\.list.*401"):
+        run.run(["plan", "ingest", "await", "freeze"])
+    assert not (run.dir / "freeze.json").exists()
+
+
 def test_status_listing_follows_pagination(toy):
     from protocol.types import Doc, Unit
 
