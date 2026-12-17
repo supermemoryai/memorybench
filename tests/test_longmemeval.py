@@ -10,12 +10,13 @@ import random
 import re
 import subprocess
 import sys
+from contextlib import closing
 
 import pytest
 
 from protocol import official
 from protocol.fakes import FAKE_ENV, FakeLLM, FakeSupermemory, fake_config, fake_http
-from protocol.pipeline import Run
+from protocol.pipeline import Run, StageError
 from protocol.verify import verify_run
 
 try:
@@ -180,3 +181,28 @@ def test_end_to_end_offline_on_three_real_questions(tmp_path):
     assert trace["answer"]["request"]["messages"][1]["content"].count("Current date: " + trace["question_date"]) == 1
     judge_bodies = [b for b in llm.requests if "Answer yes or no only" in b["messages"][-1]["content"]]
     assert all(b["model"] == "gpt-4o-2024-08-06" and b["max_tokens"] == 10 and b["temperature"] == 0 for b in judge_bodies)
+
+
+def test_resume_restores_missing_question_date_without_repeating_search(tmp_path, raw):
+    cfg = fake_config("longmemeval_s", "lme-resume", subset={"max_units": 1, "max_docs_per_unit": 1})
+    sm = FakeSupermemory()
+
+    def open_run(llm):
+        return Run(tmp_path / "lme", cfg, LongMemEvalS, http_client=fake_http(sm, llm), env=FAKE_ENV,
+                   sleep=lambda s: None, log=lambda m: None)
+
+    with closing(open_run(FakeLLM(lambda body: ""))) as run, pytest.raises(StageError, match="reader call failed"):
+        run.run(["plan", "ingest", "await", "freeze", "answer"])
+
+    path = next((run.dir / "questions").glob("*.json"))
+    trace = json.loads(path.read_text())
+    date = raw[0]["question_date"]
+    assert trace.pop("question_date") == date
+    path.write_text(json.dumps(trace))
+
+    with closing(open_run(FakeLLM())) as resumed:
+        resumed.run(["answer"])
+    saved = json.loads(path.read_text())
+    assert saved["question_date"] == date
+    assert saved["answer"]["request"]["messages"][1]["content"].count("Current date: " + date) == 1
+    assert sum(r.url.path.endswith("/search") for r in sm.requests) == 1
