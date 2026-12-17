@@ -86,7 +86,7 @@ Supermemory's published DolphinBench result is one full run of memorybench's own
 Build the agent image from a commit of the Hermes checkout (only committed files go in; the Hermes and plugin commits are recorded for the run identity), then select it before preparing a run:
 
 ```bash
-bun run src/index.ts dolphinbench hermes-image --source /path/to/hermes-agent [--ref <branch or commit>]
+memorybench dolphinbench hermes-image --source /path/to/hermes-agent [--ref <branch or commit>]
 export DOLPHINBENCH_AGENT_IMAGE=sha256:...   # printed by the command above
 ```
 
@@ -95,7 +95,7 @@ Rebuild after any plugin change; a new image means a new run. The image ID is pa
 Docker must be the local default daemon. On macOS the container reaches the proxy and the apps through `host.docker.internal` (the apps over an authenticated TCP bridge, since macOS sockets can't be mounted into containers); on Linux the apps use DolphinBench's socket bridge and the proxy listens on the `docker0` gateway. `MB_HERMES_BIND`, `MB_HERMES_ADVERTISE` and `MB_HERMES_APP_BRIDGE` (`unix` or `tcp`) override this.
 
 ```bash
-bun run src/index.ts dolphinbench pilot src/benchmarks/dolphinbench/configs/hermes-supermemory.json --name hermes-p1 \
+memorybench dolphinbench pilot src/benchmarks/dolphinbench/configs/hermes-supermemory.json --name hermes-p1 \
   --persona all --window 300 --grade --confirm-paid-calls
 ```
 
@@ -103,7 +103,7 @@ Environment: `OPENAI_API_KEY`, `SUPERMEMORY_API_KEY`, `DOLPHINBENCH_AGENT_IMAGE`
 
 ## Requirements
 
-[`uv`](https://docs.astral.sh/uv/) and `git` (used by `setup`), and Docker for the Hermes configs only. `bun` is needed only for the `bun run src/index.ts dolphinbench` form of the commands.
+[`uv`](https://docs.astral.sh/uv/) and `git` (used by `setup`), and Docker for the Hermes configs only.
 
 `setup` builds DolphinBench's Python environment (`data/dolphinbench/.venv`, Python 3.12) from the pinned release's `requirements.txt` plus the driver's own dependency:
 
@@ -115,23 +115,23 @@ To add it to an existing environment: `uv pip install --python data/dolphinbench
 
 ## Running
 
-All stages go through `bun run src/index.ts dolphinbench <stage>`, or `data/dolphinbench/.venv/bin/python src/benchmarks/dolphinbench/mb_run.py <stage>` (the environment `setup` builds). `DOLPHINBENCH_ROOT` points the driver at an existing DolphinBench checkout instead of `data/dolphinbench/release`.
+All stages go through `memorybench dolphinbench <stage>`, or `data/dolphinbench/.venv/bin/python src/benchmarks/dolphinbench/mb_run.py <stage>` (the environment `setup` builds). `DOLPHINBENCH_ROOT` points the driver at an existing DolphinBench checkout instead of `data/dolphinbench/release`.
 
 ```bash
-bun run src/index.ts dolphinbench setup                       # clone DolphinBench @81cb6f84, build its Python env
-bun run src/index.ts dolphinbench estimate src/benchmarks/dolphinbench/configs/supermemory-instant.json   # no calls
-bun run src/index.ts dolphinbench prepare src/benchmarks/dolphinbench/configs/supermemory-instant.json --name sm-instant-1   # no calls
+memorybench dolphinbench setup                       # clone DolphinBench @81cb6f84, build its Python env
+memorybench dolphinbench estimate src/benchmarks/dolphinbench/configs/supermemory-instant.json   # no calls
+memorybench dolphinbench prepare src/benchmarks/dolphinbench/configs/supermemory-instant.json --name sm-instant-1   # no calls
 
 # paid from here on
-bun run src/index.ts dolphinbench pilot src/benchmarks/dolphinbench/configs/supermemory-instant.json --name p1 \
+memorybench dolphinbench pilot src/benchmarks/dolphinbench/configs/supermemory-instant.json --name p1 \
   --persona all --window 300 --grade --confirm-paid-calls              # first 300 messages per persona + the tests answerable from them
-bun run src/index.ts dolphinbench ingest sm-instant-1 --confirm-paid-calls
-bun run src/index.ts dolphinbench evaluate sm-instant-1 --confirm-paid-calls --workers 8
-bun run src/index.ts dolphinbench package sm-instant-1                 # submission ZIP
-bun run src/index.ts dolphinbench status sm-instant-1                  # progress, cost, recall and error health
+memorybench dolphinbench ingest sm-instant-1 --confirm-paid-calls
+memorybench dolphinbench evaluate sm-instant-1 --confirm-paid-calls --workers 8
+memorybench dolphinbench package sm-instant-1                 # submission ZIP
+memorybench dolphinbench status sm-instant-1                  # progress, cost, recall and error health
 
 # the 600 tests again on sm-instant-1's frozen memory, under another config's recall settings
-bun run src/index.ts dolphinbench retest sm-instant-1 path/to/other-recall.json --name sm-instant-1-b --confirm-paid-calls
+memorybench dolphinbench retest sm-instant-1 path/to/other-recall.json --name sm-instant-1-b --confirm-paid-calls
 ```
 
 `retest` ingests nothing and leaves the source run untouched. Its config may differ from the source run's only in `memory.recall` and `memory.reference_date`; anything else is refused, since what is in memory was decided by the source run's ingestion. It writes the difference to `retest.json` in the new run folder.

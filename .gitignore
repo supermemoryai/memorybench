@@ -1,7 +1,6 @@
 .claude/
 /supermemory/
 /supermemory_assets/
-/node_modules
 /data/
 /rmscripts/
 
@@ -14,11 +13,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .venv/
-
-# UI
-ui/node_modules/
-ui/.next/
-ui/tsconfig.tsbuildinfo
+*.egg-info/
+build/
+dist/
 
 # Cloud (Alchemy)
 cloud/node_modules/

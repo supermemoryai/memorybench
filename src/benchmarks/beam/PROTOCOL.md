@@ -1,15 +1,12 @@
 # BEAM protocol sheet
 
-Adapter: `protocol.ts` in this folder (prompt texts in `protocol-prompts.ts`, scoring in `compute-metrics.ts`), built by the `protocol()` hook of `index.ts` and run by the orchestrator like any other benchmark. Tests: `src/protocol/tests/`. Pins: `pins.toml`. Settings files (presets): `configs/`.
+The Python adapter in `adapter.py` loads the upstream code listed in `pins.toml`.
+The presets live in `configs/` and the tests in `tests/test_beam.py`.
+
 Benchmark: Tavakoli et al., "Beyond a Million Tokens: Benchmarking and Enhancing Long-Term Memory in
 LLMs", ICLR 2026, arXiv 2510.27246.
 
-The reported runs were made with a Python adapter (in this repository's history) that executed the
-authors' code directly from the pinned files. `protocol.ts` is its port to TypeScript.
-
-What the authors fix is the same for every provider. The free choices described below (how documents
-are sent, the search call, the context format) are the published Supermemory settings, used when a
-run's settings have a `[supermemory]` table; any other provider ingests and searches in its own way.
+The authors define the evaluator. Section 3 describes the choices we made for Supermemory.
 
 BEAM is 100 synthetic user-assistant conversations in four size tiers, each with 20 probing questions
 (2 for each of ten abilities). A run covers one tier (`[benchmark].tier`), as the paper reports one
@@ -17,24 +14,18 @@ table block per tier. There is no cross-tier number.
 
 ## 1. Sources
 
-The conversations, questions and rubrics are read at run time from the authors' repository at one
-commit and checked against a recorded sha256. They are not copied into this repository. The official
-judge prompt and scoring functions are carried in this repository as TypeScript: `protocol-prompts.ts`
-holds the judge prompt of `src/prompts.py` and the two event-alignment messages of
-`src/evaluation/compute_metrics.py`; `compute-metrics.ts` holds a port of that file's scoring path
-and of scipy's `kendalltau`; `src/protocol/json-repair.ts` is a port of the json_repair package the
-file falls back to. The prompt texts are also recorded in the test fixture
-`src/protocol/tests/fixtures/upstream.json`. The pinned code files are still fetched, and the adapter
-checks their sha256 when it loads. Code MIT, data CC BY-SA 4.0.
+The adapter checks the SHA-256 hashes of the upstream conversations, questions, rubrics and
+evaluator before using them. It runs the authors' Python scoring functions directly. The code
+is MIT licensed and the data is CC BY-SA 4.0.
 
 | Source | Commit | Files | Used for |
 |---|---|---|---|
 | `mohammadtavakoli78/BEAM` | `b2da22ea` | `chats/<tier>/<n>/chat.json`, `chat_trunecated.json` | the conversations |
 | | | `chats/<tier>/<n>/probing_questions/probing_questions.json` | questions and rubrics |
-| | | `src/evaluation/compute_metrics.py` | scoring (ported in `compute-metrics.ts`) |
-| | | `src/prompts.py` | the judge prompt (one constant, carried in `protocol-prompts.ts`) |
-| | | `src/llm.py` | judge model and temperature (constants in `protocol.ts`) |
-| | | `src/evaluation/run_evaluation.py` | which function scores which ability (the `DISPATCH` table in `compute-metrics.ts`) |
+| | | `src/evaluation/compute_metrics.py` | scoring |
+| | | `src/prompts.py` | the judge prompt |
+| | | `src/llm.py` | judge model and temperature |
+| | | `src/evaluation/run_evaluation.py` | which function scores which ability |
 | | | `src/evaluation/report_results.py` | aggregation (executed by the recheck command) |
 | | | `answer_generation.py`, `long_term_memory_methods.py`, `download_dataset.py`, `requirements.txt` | reference only |
 
@@ -63,23 +54,26 @@ truncated files the 100K tier averages 116K tokens per conversation (maximum 123
 the untruncated chats. `[benchmark].chat_variant = "full"` ingests those instead and is listed as a
 deviation in the run.
 
-**10M is not ready.** Only conversation 1 of the 10M tier has been downloaded and hashed; the Python
-adapter's format code was tested on it, and the TypeScript tests do not cover this tier. The adapter
-refuses to load the tier until the other nine chat files are pinned
-(their git blob ids are in the pin file). Nothing below about 10M beyond conversation 1 is measured.
+**10M presets.** All ten conversations and 200 questions are pinned. The default
+`beam10m` preset uses the same reader prompt as the smaller tiers, 30 search results and no profile.
+The 60.68% staging run at `5e5cdef` used the direct OpenAI judge. To match its provider settings,
+set `OPENAI_API_KEY` and leave `OPENROUTER_API_KEY` unset.
+
+The experimental preset `beam10m-experimental` uses 60 results, a static profile and different
+instructions for contradictions and summaries. We developed those choices on the released 10M
+questions. Results from that preset measure performance on the tuning set.
 
 ## 2. What the protocol fixes and how it is followed
 
 - **Questions.** All 20 per conversation: 400 / 700 / 700 / 200 by tier. The question text is sent to
   search and to the reader unchanged.
-- **Judge.** For every question the adapter runs the port in `compute-metrics.ts` of the authors' own
+- **Judge.** For every question the adapter runs the authors' own
   `evaluate_<ability>` function from the pinned `compute_metrics.py`, the one `run_evaluation.py`
   dispatches to. The function receives a stand-in for the authors' model object whose `invoke` goes
-  through the harness's recorded judge call. The prompt text, the substitution of rubric item and
-  response, the parsing of the judge's JSON, and the arithmetic are ported from the authors' code;
-  `upstream.test.ts` checks the judge prompt and event-alignment messages against the pinned files.
+  through the harness's recorded judge call. The upstream code builds the prompts, parses
+  the judge replies and computes the scores.
 - **Judge model and parameters.** `gpt-4.1-mini`, temperature 0, as set in the pinned `src/llm.py`.
-  They are constants in `protocol.ts`. The authors set nothing else: no maximum length, no seed, no
+  The authors set nothing else: no maximum length, no seed, no
   response format.
 - **Nine abilities.** One judge call per rubric nugget with `unified_llm_judge_base_prompt`. The judge
   returns a score (the prompt asks for 0, 0.5 or 1) and a reason. The question's score is the mean of
@@ -87,18 +81,16 @@ refuses to load the tier until the other nine chat files are pinned
 - **Event ordering.** The response is split on newlines; each line is a predicted event. For each line,
   the rubric items not yet matched are tried in rubric order with the authors' yes/no "same event"
   question (system prompt "You are a binary classifier..."); the first "yes" matches. Kendall tau-b
-  (scipy's `kendalltau`, ported in `compute-metrics.ts`) is computed between rubric order and
+  (SciPy's `kendalltau`) is computed between rubric order and
   predicted order over the union of both lists, items missing from a list ranked last. The
   question's score is `tau_norm = (tau + 1) / 2`, the field `report_results.py` reads. The official function also judges each nugget for these questions and
   stores `llm_judge_score`, precision, recall, F1 and `final_score`; none of those is reported.
 - **Aggregation.** As `report_results.py`: mean over a conversation's questions of an ability, then mean
   over the tier's conversations. The headline `average` is the unweighted mean of the ten ability
   scores, as in the paper's Table 1 (the script itself stops at the ten columns). No pass rate.
-- **Recheck.** The official scores (`report.json`, under `official`) → `official_format_export` writes `official/<tier>/<n>/results-memorybench.json`
-  (the authors' answer-file format) and `evaluation-results-memorybench.json` (their evaluation-file
-  format) and gives the command that runs their `report_results.py` on them. `upstream.test.ts`
-  compares the judge prompt and the two event-alignment messages with the text recorded from the
-  pinned files.
+- **Recheck.** The adapter writes `results-memorybench.json` and `evaluation-results-memorybench.json`
+  under `official/<tier>/<n>/`. The `official_format_export` entry in `scores.json` gives the command
+  to run the authors' `report_results.py` on these files.
 
 ## 3. What the protocol leaves free, and what we chose
 
@@ -114,7 +106,7 @@ refuses to load the tier until the other nine chat files are pinned
 | Document ids and metadata | `session-003`, `session-003-part-02`; `sessionDate`, `sessionDateISO`, `sessionNumber` (and `part`, `parts` when split). | Ordinals only. |
 | `supportingContext` | One fixed description of the data format, the same for every conversation. | Written from the format and the paper's list of abilities. |
 | Search query | The question text. | |
-| Reader prompt | One prompt for all questions (`READER_SYSTEM`, `READER_TEMPLATE`). It does not see or branch on the ability. | The ability label is gold-adjacent. |
+| Reader prompt | Each preset uses one reader prompt for every question. It does not see or branch on the ability. | The ability label is gold-adjacent. |
 | Answer handed to the judge | The reader is asked to output its reply to the user and nothing else. The judge receives that whole output. | The official evaluator treats every line of the response as a predicted event and applies format rubrics to the response, so reasoning must not be part of it. |
 | Reader model | From the run's settings, with a written rationale. | |
 
@@ -141,9 +133,7 @@ reports the score without it.
    defined. We do not invent one: the evaluate phase stops with the judge's text in the error, and
    continuing the run asks again (every call is in the ledger).
 3. **Scores are not checked.** A judge reply of 0.75 or 2 is averaged as it is, as in the official code.
-4. **`json_repair`** is the authors' fallback parser (0.44.1 in their requirements). The harness
-   carries a TypeScript port of that version (`src/protocol/json-repair.ts`), so the fallback is
-   always available.
+4. **`json_repair`** is the authors' fallback parser. The protocol container pins their version, 0.44.1.
 5. **Event lines.** Blank lines, a heading line, or numbering are all "events" to the official split.
    Nothing is cleaned on our side; the reader prompt asks for a bare list.
 6. **Undefined tau.** `kendalltau` returns nan when a rank list is constant; the official code would

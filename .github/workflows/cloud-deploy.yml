@@ -4,12 +4,11 @@ on:
   push:
     branches: [main]
     paths:
+      - pyproject.toml
       - src/**
       - cloud/**
       - Dockerfile
       - .dockerignore
-      - package.json
-      - bun.lock
       - .github/workflows/cloud-deploy.yml
   workflow_dispatch:
     inputs:
@@ -67,8 +66,6 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-          MEM0_API_KEY: ${{ secrets.MEM0_API_KEY }}
-          ZEP_API_KEY: ${{ secrets.ZEP_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           STAGE="${{ inputs.stage || 'prod' }}"

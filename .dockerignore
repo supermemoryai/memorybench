@@ -3,11 +3,13 @@
 .alchemy
 .env
 .env.*
-node_modules
-ui
 cloud/node_modules
 cloud/.alchemy
 data
 dist
 *.log
 .DS_Store
+__pycache__
+.pytest_cache
+.ruff_cache
+.venv

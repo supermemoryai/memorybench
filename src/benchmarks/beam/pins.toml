@@ -264,19 +264,16 @@ url_template = "https://raw.githubusercontent.com/mohammadtavakoli78/BEAM/{commi
 "chats/1M/35/chat.json" = "96ef4d07a3fd1946300e05303c805ad26151b7902c74134c9a7f2e03d73f6fb4"
 "chats/1M/35/probing_questions/probing_questions.json" = "2b15368225ecb5dfa12401060283c6a3b776d5abd4edf6d56ccaff89a288a85b"
 # ---- 10M: 10 conversations
-# Only conversation 1 of the 10M tier has been downloaded and hashed (49 MB each, about 470 MB in all).
-# The adapter refuses to load the 10M tier until the other nine chat_trunecated.json files are listed
-# here with their sha256. Their sizes and git blob ids at this commit, for whoever pins them:
-#   chats/10M/2/chat_trunecated.json  49621333 bytes  git blob e9cc1aced3c3d74bee86a2b729c7490025bfbb7e
-#   chats/10M/3/chat_trunecated.json  49669838 bytes  git blob 910079630072b6df14c1f0853a7ea1612e9b2751
-#   chats/10M/4/chat_trunecated.json  34207293 bytes  git blob ffb8c24e62776ec15ceeefd39ff1ecd101c03896
-#   chats/10M/5/chat_trunecated.json  37226838 bytes  git blob 78a0b7d3eb94c9d11a6e8d0539442c014ed9648d
-#   chats/10M/6/chat_trunecated.json  50475274 bytes  git blob 369ea6321566fec13e40fd0cc3e88a7bf7612506
-#   chats/10M/7/chat_trunecated.json  50082203 bytes  git blob 6ab3e69da0feac43a9740441329c0231772cb3c5
-#   chats/10M/8/chat_trunecated.json  49968696 bytes  git blob d33e5d697949d4683fe68016009e18e78bc33c4f
-#   chats/10M/9/chat_trunecated.json  50495854 bytes  git blob 187e6fa8da0003c15bf345f3e1cf44139666f272
-#   chats/10M/10/chat_trunecated.json  50403644 bytes  git blob 17ea429216a26d294b72355bbc06534ed57a2bcd
 "chats/10M/1/chat_trunecated.json" = "73d869ac8bb1459b525bb1b72c5862aa46d814740e62fb8bc9a56064c3422dd8"
+"chats/10M/2/chat_trunecated.json" = "8e552cd27b1161d8c0e89629d2b3e307113f26689a3f8838fac068d4c2647650"
+"chats/10M/3/chat_trunecated.json" = "505342548760a368319bd8c6383becbaacf0b5ed1bf499830f1a6b0c48ea9da4"
+"chats/10M/4/chat_trunecated.json" = "eb0fc00cfe4b9911ff5f045b2ef31058c2a1273535bad02f23c2bf22921f5f03"
+"chats/10M/5/chat_trunecated.json" = "cc8e6febacb09e4fb95c2505e110ebd2619bc0ea440d3857fd8e962dc89de88c"
+"chats/10M/6/chat_trunecated.json" = "8129dca23a091d857baf32a6230f47d8ecf84be446139002defbe9c51e5cdf99"
+"chats/10M/7/chat_trunecated.json" = "93c411466ad2603aa855a003dbf3160cdbb63184540f7104ba32cfb2acd31c5f"
+"chats/10M/8/chat_trunecated.json" = "50db83e912c0a95ff08f8bc1350fd0e4b227407352a0a9388caefdb803894048"
+"chats/10M/9/chat_trunecated.json" = "ef1952bd6960305ca0e91d36d439a3f447182581a94254179eb7208881540c8c"
+"chats/10M/10/chat_trunecated.json" = "d8eaa093a7ae01ba59f816ab49a7124871661fda632c44b6b46a4af836da2b41"
 "chats/10M/1/probing_questions/probing_questions.json" = "2e27f7a1bd725568bafe8d6bcaac6369aa074c7cf582440450cb95f669560642"
 "chats/10M/2/probing_questions/probing_questions.json" = "059fa3af3ac26ca4f8371bba7fca8ecedc7f8e08765693847d57f672cd042c12"
 "chats/10M/3/probing_questions/probing_questions.json" = "e7698e50aceb4a544b056727ceddba8bf32870486e7d84b1869fdfbac533d79f"
