@@ -643,10 +643,20 @@ class Run:
             wanted = {d["server_id"] or d["id"] for d in rec["docs"]}
             by_server = {d["server_id"] or d["id"]: d["id"] for d in rec["docs"]}
             state: dict[str, dict] = {}
+
+            def remaining() -> float:
+                seconds = deadline - time.monotonic()
+                if seconds <= 0:
+                    pending_ids = sorted(wanted - state.keys())
+                    raise StageError(f"{pu['key']}: {len(pending_ids)} documents not ready before timeout; "
+                                     f"pending IDs: {pending_ids[:10]}")
+                return seconds
+
             while True:
                 seen: dict[str, tuple[dict, int]] = {}
                 cursor = None
                 while True:
+                    remaining()
                     res = self.sm.list_documents(pu["namespace"], limit=100, cursor=cursor, tags={"unit": pu["key"]})
                     for item in (res.body or {}).get("documents") or []:
                         seen[item.get("id")] = (item.get("system") or {}, res.seq)
@@ -655,9 +665,10 @@ class Run:
                     if not cursor or not page.get("hasMore", True):
                         break
                 for doc_id in wanted - set(seen):
+                    remaining()
                     res = self.sm.get_document(pu["namespace"], doc_id, tags={"unit": pu["key"], "doc": doc_id})
                     seen[doc_id] = ((res.body or {}).get("system") or {}, res.seq)
-                pending = []
+                remaining()
                 for doc_id in sorted(wanted):
                     system, seq = seen[doc_id]
                     status, dreaming = system.get("status"), system.get("dreamingStatus")
@@ -671,25 +682,22 @@ class Run:
                                              f"{len(tries)} re-post(s) (ledger seq {seq})")
                         unit = self._unit(pu["key"])
                         doc = next(d for d in unit.docs if d.id == doc_id or by_server.get(doc_id) == d.id)
+                        remaining()
                         res = self.sm.add_document(pu["namespace"], self._doc_body(unit, doc),
                                                    tags={"unit": pu["key"], "doc": doc.id, "repost": len(tries) + 1})
                         rec["reposts"].append({"id": doc_id, "n": len(tries) + 1, "at": _now(), "reported_failed_seq": seq,
                                                "ledger_seq": res.seq, "attempt_seqs": res.seqs})
                         write_json(path, rec)
                         state.pop(doc_id, None)
-                        pending.append(doc_id)
                         continue
                     if status == "done" and (dreaming == "done" or not memory_stage):
                         state[doc_id] = {"status": status, "dreamingStatus": dreaming,
                                          "memoryCount": system.get("memoryCount"), "ledger_seq": seq}
                     else:
                         state.pop(doc_id, None)
-                        pending.append(doc_id)
-                if not pending:
+                if len(state) == len(wanted):
                     break
-                if time.monotonic() > deadline:
-                    raise StageError(f"{pu['key']}: {len(pending)} documents not ready before timeout")
-                self._sleep(interval)
+                self._sleep(min(interval, remaining()))
             rec["ready"] = {"at": _now(), "docs": state}
             write_json(path, rec)
 
