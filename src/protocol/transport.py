@@ -35,6 +35,22 @@ def response_error(kind: str, purpose: str, body: Any) -> str | None:
     """An HTTP success can still carry a provider error instead of a result."""
     if isinstance(body, dict) and (body.get("error") or body.get("type") == "error"):
         return "provider returned an error object"
+    if kind == "memos":
+        if not isinstance(body, dict) or body.get("code") != 0:
+            return "missing or failed MemOS response"
+        if purpose.startswith("cleanup."):
+            return None
+        if not isinstance(body.get("data"), dict):
+            return "missing MemOS response data"
+        data = body["data"]
+        if purpose == "ingest.add" and (data.get("success") is not True or not data.get("task_id")):
+            return "MemOS did not accept the document or return a task id"
+        if purpose == "ingest.status" and data.get("status") not in {"running", "completed", "failed"}:
+            return "missing MemOS task status"
+        if purpose == "search" and any(not isinstance(data[k], list) for k in
+                                       ("memory_detail_list", "preference_detail_list") if k in data):
+            return "invalid MemOS search result lists"
+        return None
     if purpose == "search" and (not isinstance(body, dict) or not isinstance(body.get("results"), list)):
         return "missing search results"
     if kind != "llm":

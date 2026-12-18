@@ -1,0 +1,58 @@
+# MemOS Cloud, all 10 conversations and 1,540 non-adversarial questions.
+# The reader template, final-answer extraction and judge function are MemoryBench's.
+[run]
+benchmark = "locomo"
+namespace_prefix = "memorybench-memos"
+
+[benchmark]
+protocol = "llm_judge_mem0"
+judge_runs = 1
+judge_model_override = "gpt-4.1-mini"
+
+[memory]
+provider = "memos"
+
+[memos]
+base_url = "https://memos.memtensor.cn/api/openmem/v1"
+api_key_env = "MEMOS_API_KEY"
+rpm = 120
+
+[transport]
+max_attempts = 5
+
+[ingest]
+concurrency = 10
+max_in_flight = 0
+wait_first_poll_seconds = 2
+wait_poll_seconds = 3
+wait_max_poll_seconds = 10
+wait_timeout_minutes = 30
+poll_seconds = 3
+timeout_minutes = 120
+
+[search]
+memory_limit_number = 20
+include_memory_view = ["detail_factual", "preference"]
+relativity = 0
+
+[context]
+order = "rank"
+
+[answer]
+concurrency = 10
+
+[providers.openai]
+type = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+
+[reader]
+provider = "openai"
+model = "gpt-4.1-mini"
+rationale = "Match the model used in the MemOS fixed-retrieval comparison while keeping MemoryBench's reader template."
+params = { max_tokens = 16000 }
+
+[judge]
+provider = "openai"
+concurrency = 10
+override_rationale = "Use the same GPT-4.1-mini judge as the preceding fixed-retrieval comparison; the pinned judge prompt and parameters are unchanged."

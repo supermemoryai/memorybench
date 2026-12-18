@@ -78,7 +78,7 @@ def _flatten(results: dict, prefix: str = "") -> list[tuple[str, Any]]:
     return rows
 
 
-def _question_page(t: dict, ledger_note: str) -> str:
+def _question_page(t: dict, ledger_note: str, provider: str = "supermemory") -> str:
     judge = t.get("judge", {})
     score = judge.get("score", 0.0)
     parts = [
@@ -92,8 +92,10 @@ def _question_page(t: dict, ledger_note: str) -> str:
     if t.get("restarts"):
         parts.append(f"<div class='panel warn'>This question was restarted {e(t['restarts'])} time(s) after an interrupted process.</div>")
     search = t.get("search", {})
-    parts.append("<h2>1. Search request sent to Supermemory</h2>")
-    parts.append(f"<p class='muted'>POST /ns/{e(t['namespace'])}/search &middot; ledger record {e(search.get('ledger_seq', search.get('attempt_seqs')))}"
+    provider_name = "MemOS" if provider == "memos" else "Supermemory"
+    route = "/search/memory" if provider == "memos" else f"/ns/{t['namespace']}/search"
+    parts.append(f"<h2>1. Search request sent to {provider_name}</h2>")
+    parts.append(f"<p class='muted'>POST {e(route)} &middot; ledger record {e(search.get('ledger_seq', search.get('attempt_seqs')))}"
                  f" &middot; {e(search.get('latency_ms'))} ms</p><pre>{j(search.get('request'))}</pre>")
     if search.get("reference_date"):
         ref = search["reference_date"]
@@ -103,7 +105,10 @@ def _question_page(t: dict, ledger_note: str) -> str:
     if "error" in search:
         parts.append(f"<div class='panel warn'>Search failed after retries: {e(search['error'])}. Scored 0.</div>")
     results = ((search.get("response") or {}).get("results")) or []
-    parts.append(f"<h2>2. What Supermemory returned ({len(results)} results)</h2><div class='wrap'><table><tr><th>#</th><th>Kind</th>"
+    if provider == "memos":
+        from .memos import search_results
+        results = search_results(search.get("response") or {})
+    parts.append(f"<h2>2. What {provider_name} returned ({len(results)} results)</h2><div class='wrap'><table><tr><th>#</th><th>Kind</th>"
                  "<th class='num'>Similarity</th><th>Text</th></tr>")
     for i, r in enumerate(results, 1):
         kind = "memory" if isinstance(r.get("memory"), str) else "chunk"
@@ -148,6 +153,8 @@ def build_report(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None =
     out = run_dir / "report"
     (out / "q").mkdir(parents=True, exist_ok=True)
     manifest = _read(run_dir / "manifest.json")
+    api = manifest.get("memory_api") or {"provider": "supermemory", **manifest["supermemory_api"]}
+    provider_name = "MemOS" if api["provider"] == "memos" else "Supermemory"
     plan = _read(run_dir / "plan.json")
     scores = _read(run_dir / "scores.json")
     verification = verify_run(run_dir, aggregate, row_extras)
@@ -157,14 +164,14 @@ def build_report(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None =
     rows = []
     for pq in plan["questions"]:
         t = _read(run_dir / "questions" / f"{_safe(pq['qid'])}.json")
-        (out / "q" / f"{_safe(pq['qid'])}.html").write_text(_question_page(t, ledger_note), encoding="utf-8")
+        (out / "q" / f"{_safe(pq['qid'])}.html").write_text(_question_page(t, ledger_note, api["provider"]), encoding="utf-8")
         rows.append({"id": t["qid"], "f": _safe(t["qid"]), "t": t["qtype"], "s": t["judge"]["score"], "q": t["question"][:160]})
 
     head = scores["results"].get("headline")
     headline = scores["results"].get(head) if head else None
     mc = manifest["model_choices"]
     b = [f"<h1>{e(manifest['benchmark'])} &middot; run {e(manifest['run_id'])}</h1>",
-         f"<p class='muted'>Supermemory Cloud ({e(manifest['supermemory_api']['base_url'])}), {e(manifest['supermemory_api']['surface'])}. "
+         f"<p class='muted'>{provider_name} Cloud ({e(api['base_url'])}), {e(api['surface'])}. "
          f"Created {e(manifest['created_at'])}; scored {e(scores['scored_at'])}.</p>"]
     if manifest["is_subset"]:
         b.append("<div class='panel warn'><b>Partial run.</b> Only a subset of the benchmark was run; this is not a benchmark result.</div>")
