@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .ledger import canonical, sha256_text, verify_chain
 from .llm import extract_text
+from .memos import document_fields
 from .pipeline import safe_name, trace_to_row
 from .transport import response_error
 
@@ -29,7 +30,8 @@ ALLOWED_SM_ROUTES = [
     ("DELETE", r"/ns/[^/]+"),
     ("DELETE", r"/ns/[^/]+/document"),
 ]
-SECRET_RE = re.compile(r"(sm_[A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9_\-]{16,}|Bearer [A-Za-z0-9_\-\.]{16,})")
+ALLOWED_MEMOS_ROUTES = [("POST", p) for p in (r"/add/message", r"/get/status", r"/search/memory", r"/delete/memory")]
+SECRET_RE = re.compile(r"(sm_[A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9_\-]{16,}|(?:Bearer|Token) [A-Za-z0-9_\-\.]{16,})")
 
 
 def _read(path: Path):
@@ -46,8 +48,20 @@ def _index_ledger(path: Path, anchors: set[int], inspect: Callable[[dict], None]
         seq = rec["seq"]
         if rec["purpose"] == "ingest.add":
             body = rec["request"]["body"]
+            namespace = body.get("user_id") if rec["kind"] == "memos" else None
+            if rec["kind"] == "memos":
+                body = document_fields(body)
             document = (body.get("id"), body.get("date"), sha256_text(body.get("content", "")))
-            book[seq] = {"hash": rec["hash"], "document": document}
+            book[seq] = {"hash": rec["hash"], "document": document, "namespace": namespace}
+            if rec["kind"] == "memos":
+                data = (rec["response"]["body"] or {}).get("data") or {}
+                book[seq].update(task_id=data.get("task_id"), accepted=_success(rec))
+        elif rec["kind"] == "memos" and rec["purpose"] == "ingest.status":
+            data = (rec["response"]["body"] or {}).get("data") or {}
+            task_id = rec["request"]["body"].get("task_id")
+            book[seq] = {"hash": rec["hash"], "task_id": task_id,
+                         "task_completed": _success(rec) and data.get("status") == "completed"
+                         and data.get("task_id") == task_id}
         elif rec["purpose"] in ("search", "profile", "answer", "judge"):
             book[seq] = rec
         elif seq in anchors:
@@ -110,20 +124,25 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
     late_ingest: list[int] = []
     answer_calls: dict[str, int] = {}
     search_calls: dict[str, int] = {}
-    base = manifest["supermemory_api"]["base_url"].rstrip("/")
+    api = manifest.get("memory_api") or {"provider": "supermemory", **manifest["supermemory_api"]}
+    provider = api["provider"]
+    provider_name = "MemOS" if provider == "memos" else "Supermemory"
+    routes = ALLOWED_MEMOS_ROUTES if provider == "memos" else ALLOWED_SM_ROUTES
+    base = api["base_url"].rstrip("/")
     # A run may declare undocumented search headers in its manifest (listed there as a deviation).
-    declared = {h.lower() for h in manifest["supermemory_api"].get("undocumented_search_headers") or []}
+    declared = {h.lower() for h in api.get("undocumented_search_headers") or []}
 
     def inspect_call(rec):
         nonlocal secrets
         if SECRET_RE.search(json.dumps(rec["request"]["headers"])):
             secrets += 1
-        if rec["kind"] == "supermemory":
+        if rec["kind"] == provider:
             allowed = ALLOWED_SM_HEADERS | (declared if rec["purpose"] == "search" else set())
             if {h.lower() for h in rec["request"]["headers"]} - allowed:
                 bad_headers.append(rec["seq"])
             path = rec["request"]["url"][len(base):]
-            if not any(rec["request"]["method"] == m and re.fullmatch(p, path) for m, p in ALLOWED_SM_ROUTES):
+            if not rec["request"]["url"].startswith(base + "/") or not any(
+                    rec["request"]["method"] == m and re.fullmatch(p, path) for m, p in routes):
                 bad_routes.append(rec["seq"])
         if adopted and rec["purpose"] in ("search", "profile", "answer"):
             reasked.append(rec["seq"])  # a re-judging run must not search or answer anything
@@ -154,10 +173,11 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
             at = book.get(seq, {}).get("hash") if seq else "0" * 64
             check(f"ledger state recorded at {name} matches the ledger", at == head, f"seq {seq}")
     check("no credentials appear in the ledger", secrets == 0, f"{secrets} record(s)")
-    check("Supermemory requests carry only Authorization and Content-Type headers"
+    check(f"{provider_name} requests carry only Authorization and Content-Type headers"
           + (f", plus the declared {', '.join(sorted(declared))} on search" if declared else ""),
           not bad_headers, str(bad_headers[:5]))
-    check("Supermemory requests use only documented public v5 routes", not bad_routes, str(bad_routes[:5]))
+    check(f"{provider_name} requests use only documented public " + ("routes" if provider == "memos" else "v5 routes"),
+          not bad_routes, str(bad_routes[:5]))
     check("the store was frozen before any question was asked", freeze is not None and not early, str(early[:5]))
     check("nothing was ingested after the freeze", freeze is not None and not late_ingest, str(late_ingest[:5]))
 
@@ -176,11 +196,20 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
             lrec = store_ledger[d["ledger_seq"]]
             if lrec.get("document") != (pd["id"], pd["date"], pd["sha256"]):
                 missing_docs += 1
+            if provider == "memos":
+                if (lrec.get("namespace") != pu["namespace"] or not lrec.get("accepted")
+                        or lrec.get("task_id") != d.get("server_id")):
+                    missing_docs += 1
         ready = (rec.get("ready") or {}).get("docs", {})
         for d in rec["docs"]:
             state = ready.get(d.get("server_id") or d["id"])
             if not state or state["status"] != "done":
                 not_ready += 1
+            elif provider == "memos":
+                proof = store_ledger.get(state.get("ledger_seq"), {})
+                if (not proof.get("task_completed") or proof.get("task_id") != d.get("server_id")
+                        or not freeze or state["ledger_seq"] > freeze["ledger_seq"]):
+                    not_ready += 1
     check("every planned document was ingested with its planned content and date", missing_docs == 0, f"{missing_docs} problem(s)")
     check("every document reported done before the freeze", not_ready == 0, f"{not_ready} not ready")
 

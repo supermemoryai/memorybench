@@ -33,6 +33,18 @@ def namespace_name(*parts: str) -> str:
 
 
 class Supermemory:
+    @staticmethod
+    def document_id(body: dict) -> str | None:
+        return body.get("id")
+
+    @staticmethod
+    def document_state(body: dict) -> dict:
+        return body.get("system") or {}
+
+    @staticmethod
+    def search_results(body: dict, documents: dict | None = None) -> list[dict]:
+        return body.get("results") or []
+
     def __init__(self, transport: Transport, *, base_url: str, api_key: str, rpm: float | None = None):
         self.t = transport
         self.base_url = base_url.rstrip("/")

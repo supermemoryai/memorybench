@@ -31,6 +31,7 @@ from pathlib import Path
 from . import official
 from .context import format_profile
 from .ledger import read_ledger
+from .memos import ADD_FIELDS as MEMOS_ADD_FIELDS, document_fields
 
 INGEST_KEYS = {"id", "content", "date", "metadata", "supportingContext", "dreaming", "taskType"}
 METADATA_KEYS = {"sessionDate", "sessionDateISO", "sessionNumber", "part", "parts", "itemId", "itemType"}
@@ -90,6 +91,15 @@ def audit(run: Path) -> list[tuple[str, bool, str]]:
             continue
         body = rec["request"]["body"]
         n_docs += 1
+        if rec.get("kind") == "memos":
+            bad_keys += bool(set(body) - MEMOS_ADD_FIELDS)
+            bad_keys += body.get("allow_public") is not False
+            messages = body.get("messages") or []
+            bad_keys += len(messages) != 1 or any(set(m) - {"role", "content", "chat_time"} or
+                                                 m.get("role") != "user" for m in messages)
+            if any(p.search(str(body.get("user_id", ""))) for p in ns_patterns):
+                labelled_ns.add(body["user_id"])
+            body = document_fields(body)
         bad_keys += bool(set(body) - INGEST_KEYS)
         bad_meta += bool(set(body.get("metadata") or {}) - METADATA_KEYS)
         labelled += any(p.search(body.get("content", "")) for p in patterns)

@@ -4,7 +4,7 @@
 
 MemoryBench runs published memory benchmarks against their **authors' own datasets, prompts, and Python evaluators** at SHA-256-pinned commits, logs every HTTP call to a hash-chained ledger, and lets anyone independently verify, audit, and inspect every question in a finished run.
 
-> **Provider scope:** MemoryBench is starting with **Supermemory** end-to-end on this unified Python runner so every benchmark, verifier, and cloud job is rock-solid first. Other memory providers will be added back on top of the same interface.
+> **Provider scope:** Supermemory is supported across the runners below. The local Python LoCoMo runner also supports [MemOS Cloud](src/benchmarks/locomo/MEMOS.md) with the `locomo-memos` preset. Cloud jobs and the separate upstream drivers currently support Supermemory.
 
 ## Supported Benchmarks
 

@@ -36,6 +36,9 @@ from . import official
 from .context import format_context, format_profile
 from .ledger import Ledger, canonical, sha256_text
 from .llm import AnthropicChatClient, ChatClient
+from .memos import BASE_URL as MEMOS_BASE_URL
+from .memos import SEARCH_FIELDS as MEMOS_SEARCH_FIELDS
+from .memos import Memos
 from .supermemory import REFERENCE_DATE_HEADER, Supermemory, namespace_name
 from .transport import CallFailed, Transport
 from .types import Benchmark, JudgeOutcome, Question, Unit
@@ -194,11 +197,15 @@ class Run:
         )
         data_dir = Path(cfg["run"].get("data_dir", official.DATA))
         self.bench: Benchmark = benchmark_factory(cfg.get("benchmark", {}), data_dir)
-        smc = cfg["supermemory"]
-        self.sm = Supermemory(
+        self.memory_provider = cfg.get("memory", {}).get("provider", "supermemory")
+        if self.memory_provider not in {"supermemory", "memos"}:
+            raise StageError(f"unknown memory provider {self.memory_provider!r}")
+        smc = cfg[self.memory_provider]
+        memory_class = Memos if self.memory_provider == "memos" else Supermemory
+        self.sm = memory_class(
             self.transport,
-            base_url=smc.get("base_url", "https://api.supermemory.ai"),
-            api_key=self._secret(smc.get("api_key_env", "SUPERMEMORY_API_KEY")),
+            base_url=smc.get("base_url", MEMOS_BASE_URL if self.memory_provider == "memos" else "https://api.supermemory.ai"),
+            api_key=self._secret(smc.get("api_key_env", "MEMOS_API_KEY" if self.memory_provider == "memos" else "SUPERMEMORY_API_KEY")),
             rpm=smc.get("rpm"),
         )
         self._clients: dict[str, Any] = {}
@@ -211,16 +218,32 @@ class Run:
             raise StageError("[judge].override_rationale is required when the official judge model is replaced")
         # Optional and always a recorded deviation: tell search which date is "now" for each question.
         self.reference_date_mode: str | None = smc.get("reference_date")
+        if self.memory_provider == "memos" and self.reference_date_mode:
+            raise StageError("MemOS does not implement Supermemory's reference-date header")
         if self.reference_date_mode not in (None, "question"):
             raise StageError('[supermemory].reference_date must be absent or "question"')
         if self.reference_date_mode and not str(smc.get("reference_date_rationale", "")).strip():
             raise StageError("[supermemory].reference_date_rationale is required when reference_date is set")
-        unknown = set(cfg.get("search", {})) - SEARCH_BODY_FIELDS
+        search_fields = MEMOS_SEARCH_FIELDS if self.memory_provider == "memos" else SEARCH_BODY_FIELDS
+        unknown = set(cfg.get("search", {})) - search_fields
         if unknown:
             raise StageError(f"[search] has fields outside the documented search body: {sorted(unknown)}")
         unknown = set(cfg.get("ingest", {}).get("body", {})) - INGEST_BODY_FIELDS
         if unknown:
             raise StageError(f"[ingest.body] has fields outside the documented add body: {sorted(unknown)}")
+        if self.memory_provider == "memos":
+            if cfg.get("ingest", {}).get("body") or cfg.get("recall", {}).get("profile"):
+                raise StageError("MemOS does not use Supermemory ingest-body or profile settings")
+            search = cfg.get("search", {})
+            limit = search.get("memory_limit_number", 9)
+            if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 25:
+                raise StageError("MemOS memory_limit_number must be an integer from 1 to 25")
+            relativity = search.get("relativity", 0.45)
+            if not isinstance(relativity, (int, float)) or not 0 <= relativity <= 1:
+                raise StageError("MemOS relativity must be between 0 and 1")
+            views = search.get("include_memory_view", ["detail_factual", "preference"])
+            if not isinstance(views, list) or not views or any(v not in {"detail_factual", "preference"} for v in views):
+                raise StageError("This MemOS adapter supports fact and preference recall")
 
     # ------------------------------------------------------------------ setup
     def _secret(self, env_name: str) -> str:
@@ -397,6 +420,14 @@ class Run:
                 "undocumented_search_headers": [REFERENCE_DATE_HEADER] if self.reference_date_mode else [],
             },
         }
+        if self.memory_provider == "memos":
+            manifest.pop("supermemory_api")
+            manifest["memory_api"] = {
+                "provider": "memos", "base_url": self.sm.base_url,
+                "surface": "public MemOS Cloud add/message, get/status, search/memory and delete/memory endpoints",
+                "undocumented_search_headers": [],
+                "service_build": "undisclosed", "internal_memory_models": "undisclosed",
+            }
         write_json(self.dir / "plan.json", plan)
         write_json(manifest_path, manifest)
         self.log(f"planned {len(units)} namespaces, {len(questions)} questions")
@@ -415,10 +446,11 @@ class Run:
             if src_units.get(unit["key"]) != unit:
                 raise StageError(f"unit {unit['key']!r} differs from what run {self.ingest_from!r} ingested")
         ours, theirs = self.cfg, src_manifest["config"]
-        same = (ours["supermemory"].get("base_url") == theirs["supermemory"].get("base_url")
+        same = (self.memory_provider == theirs.get("memory", {}).get("provider", "supermemory")
+                and ours[self.memory_provider].get("base_url") == theirs[self.memory_provider].get("base_url")
                 and ours["run"].get("namespace_prefix") == theirs["run"].get("namespace_prefix"))
         if not same:
-            raise StageError("ingest_from run used a different Supermemory base URL or namespace prefix")
+            raise StageError("ingest_from run used a different memory provider, base URL or namespace prefix")
         return {"ingest_from": self.ingest_from, "frozen_at": freeze["frozen_at"], "ledger_seq": freeze["ledger_seq"],
                 "ledger_head": freeze["ledger_head"], "ingest_config": theirs.get("ingest", {}),
                 "note": "Documents were ingested and frozen by the named run; its ledger holds the ingestion evidence."}
@@ -508,7 +540,7 @@ class Run:
                 res = self.sm.add_document(pu["namespace"], body, tags={"unit": unit.key, "doc": doc.id})
                 rec["docs"].append({
                     "id": doc.id,
-                    "server_id": (res.body or {}).get("id"),
+                    "server_id": self.sm.document_id(res.body or {}),
                     "initial_status": (res.body or {}).get("status"),
                     "content_sha256": planned[doc.id]["sha256"],
                     "posted_at": _now(),
@@ -577,12 +609,12 @@ class Run:
         """
         icfg = self.cfg.get("ingest", {})
         doc_id = entry["server_id"] or entry["id"]
-        memory_stage = icfg.get("body", {}).get("taskType", "memory") == "memory"
+        memory_stage = self.memory_provider == "supermemory" and icfg.get("body", {}).get("taskType", "memory") == "memory"
         missing = False
         try:
             res = self.sm.get_document(pu["namespace"], doc_id, tags={"unit": unit.key, "doc": entry["id"]})
             seq = res.seq
-            system = (res.body or {}).get("system") or {}
+            system = self.sm.document_state(res.body or {})
         except CallFailed as exc:
             if exc.status != 404:
                 raise
@@ -594,6 +626,10 @@ class Run:
             entry["ready_seq"] = seq
             write_json(path, rec)
             return True
+        if self.memory_provider == "memos":
+            if status == "failed":
+                raise StageError(f"{unit.key}: MemOS task {doc_id} failed (ledger seq {seq})")
+            return False
         tries = [r for r in rec.setdefault("reposts", []) if r["id"] == doc_id]
         since = self._epoch(entry.get("reposted_at") or entry["posted_at"])
         stuck = (not missing and status not in ("done", "failed")
@@ -620,6 +656,9 @@ class Run:
     # ------------------------------------------------------------------ await
     def await_ready(self) -> None:
         if self._reuses_store("await"):
+            return
+        if self.memory_provider == "memos":
+            self._await_memos_ready()
             return
         plan = self._plan()
         icfg = self.cfg.get("ingest", {})
@@ -695,6 +734,33 @@ class Run:
 
         self._pool(plan["units"], work, icfg.get("poll_concurrency", 8), "await")
 
+    def _await_memos_ready(self) -> None:
+        icfg = self.cfg.get("ingest", {})
+        deadline = time.monotonic() + icfg.get("timeout_minutes", 120) * 60
+
+        def work(pu: dict) -> None:
+            path = self.dir / "ingest" / f"{safe_name(pu['key'])}.json"
+            rec = read_json(path) if path.exists() else {"docs": []}
+            if len(rec["docs"]) != len(pu["docs"]):
+                raise StageError(f"{pu['key']} has not been fully ingested")
+            if rec.get("ready"):
+                return
+            unit = self._unit(pu["key"])
+            for entry in rec["docs"]:
+                while not entry.get("ready_seq"):
+                    if self._check_document(pu, unit, rec, path, entry):
+                        break
+                    if time.monotonic() > deadline:
+                        raise StageError(f"{pu['key']}: MemOS task did not complete before timeout")
+                    self._sleep(icfg.get("poll_seconds", 5))
+            rec["ready"] = {"at": _now(), "docs": {
+                d["server_id"]: {"status": "done", "task_status": "completed", "ledger_seq": d["ready_seq"]}
+                for d in rec["docs"]
+            }}
+            write_json(path, rec)
+
+        self._pool(self._plan()["units"], work, icfg.get("poll_concurrency", 8), "await")
+
     # ----------------------------------------------------------------- freeze
     def freeze(self) -> None:
         if self._reuses_store("freeze"):
@@ -714,7 +780,9 @@ class Run:
             "frozen_at": _now(),
             "ledger_seq": self.ledger.seq,
             "ledger_head": self.ledger.head,
-            "statement": "Every document reported status=done and dreamingStatus=done before this point. "
+            "statement": ("Every MemOS extraction task reported completed before this point. "
+                          if self.memory_provider == "memos" else
+                          "Every document reported status=done and dreamingStatus=done before this point. ") +
                          "No search or reader call was made before it and no document is ingested after it.",
             "units": units,
         })
@@ -788,15 +856,16 @@ class Run:
                     write_json(path, trace)
                     failures.append(q.qid)
                     return
-                trace["search"] = {"request": body, **ref_rec, "response": sres.body,
-                                   "n_results": len((sres.body or {}).get("results") or []),
+                trace["search"] = {"request": sres.request_body, **ref_rec, "response": sres.body,
+                                   "n_results": len(self.sm.search_results(sres.body or {})),
                                    "latency_ms": sres.latency_ms, "ledger_seq": sres.seq, "attempt_seqs": sres.seqs}
                 write_json(path, trace)
             if use_profile and "profile" not in trace:
                 pres = self.sm.profile(ns, {}, tags=tags)
                 trace["profile"] = {"response": pres.body, "ledger_seq": pres.seq}
                 write_json(path, trace)
-            results = (trace["search"]["response"] or {}).get("results") or []
+            documents = {f"{ns}:{d.id}": d.metadata for d in self._unit(q.unit).docs}
+            results = self.sm.search_results(trace["search"]["response"] or {}, documents=documents)
             profile_text = (
                 format_profile(trace["profile"]["response"], sections=ctx_opts.get("profile_sections"))
                 if "profile" in trace
