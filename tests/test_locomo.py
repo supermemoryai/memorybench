@@ -23,7 +23,7 @@ from nltk.stem import PorterStemmer
 
 from protocol import official
 from protocol.fakes import FAKE_ENV, FakeLLM, FakeSupermemory, fake_config, fake_http
-from protocol.pipeline import Run
+from protocol.pipeline import Run, StageError
 from protocol.verify import verify_run
 
 PINNED = [
@@ -176,6 +176,21 @@ def test_all_questions_are_loaded_with_the_dataset_category_counts(bench, mem0, 
     _, judged = mem0.load()
     assert len(judged) == 1540 and all(q.meta["category"] in (1, 2, 3, 4) for q in judged)
     assert [q.qid for q in judged] == [q.qid for q in questions if q.meta["category"] != 5]
+
+
+@pytest.mark.parametrize("key", ["limit", "max_units", "max_questions_per_unit", "max_docs_per_unit"])
+@pytest.mark.parametrize("value", [0, -1, True, 1.5])
+def test_invalid_smoke_limits_are_rejected(loaded, key, value):
+    with pytest.raises(StageError, match=key):
+        Run._select_subset(*loaded, {key: value})
+
+
+def test_smoke_limit_keeps_only_the_selected_conversations(mem0):
+    units, questions = mem0.load()
+    assert len(questions) == 1540
+    picked, first = Run._select_subset(units, questions, {"limit": 1})
+    assert first == questions[:1]
+    assert [u.key for u in picked] == [first[0].unit]
 
 
 def test_every_session_is_ingested_once_oldest_first_with_its_real_date(loaded, raw):

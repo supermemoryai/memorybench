@@ -270,23 +270,33 @@ class Run:
             # Sends documents with no namespace description at all, to measure what the description contributes.
             for u in units:
                 u.supporting_context = None
-        subset = self.cfg["run"].get("subset") or {}
+        return self._select_subset(units, questions, self.cfg["run"].get("subset") or {})
+
+    @staticmethod
+    def _select_subset(units: list[Unit], questions: list[Question], subset: dict) -> tuple[list[Unit], list[Question]]:
         if subset:
+            # Reject invalid caps before slicing. A negative stop can leave a smoke run with almost every question.
+            for key in ("limit", "max_units", "max_questions_per_unit", "max_docs_per_unit"):
+                if key in subset:
+                    value = subset[key]
+                    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                        raise StageError(f"[run.subset].{key} must be a positive integer, got {value!r}")
+
             keys = subset.get("unit_keys")
-            if keys is None and subset.get("max_units"):
+            if keys is None and "max_units" in subset:
                 keys = [u.key for u in units[: subset["max_units"]]]
             if keys is not None:
                 keep = set(keys)
                 units = [u for u in units if u.key in keep]
                 questions = [q for q in questions if q.unit in keep]
-            if subset.get("max_questions_per_unit"):
+            if "max_questions_per_unit" in subset:
                 cap, seen, kept = subset["max_questions_per_unit"], {}, []
                 for q in questions:
                     seen[q.unit] = seen.get(q.unit, 0) + 1
                     if seen[q.unit] <= cap:
                         kept.append(q)
                 questions = kept
-            if subset.get("max_docs_per_unit"):  # smoke tests of very large stores; the oldest documents are kept
+            if "max_docs_per_unit" in subset:  # smoke tests of very large stores; the oldest documents are kept
                 for u in units:
                     u.docs = u.docs[: subset["max_docs_per_unit"]]
             if subset.get("only_questions_with_evidence_in_kept_docs"):
@@ -300,8 +310,8 @@ class Run:
                 questions = [q for q in questions if q.qid in wanted]
                 if len(questions) != len(wanted):
                     raise StageError("[run.subset].question_ids names questions that are not in the selected units")
-            if subset.get("limit"):
-                questions = questions[: int(subset["limit"])]
+            if "limit" in subset:
+                questions = questions[: subset["limit"]]
                 keep_units = {q.unit for q in questions}
                 units = [u for u in units if u.key in keep_units]
         qids = [q.qid for q in questions]
