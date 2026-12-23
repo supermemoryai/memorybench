@@ -163,8 +163,13 @@ def build_report(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None =
     head = scores["results"].get("headline")
     headline = scores["results"].get(head) if head else None
     mc = manifest["model_choices"]
+    provider_label = (
+        f"KRouter ({(manifest.get('memory_provider') or {}).get('backend', 'local')})"
+        if (manifest.get("memory_provider") or {}).get("kind") == "krouter"
+        else "Supermemory Cloud"
+    )
     b = [f"<h1>{e(manifest['benchmark'])} &middot; run {e(manifest['run_id'])}</h1>",
-         f"<p class='muted'>Supermemory Cloud ({e(manifest['supermemory_api']['base_url'])}), {e(manifest['supermemory_api']['surface'])}. "
+         f"<p class='muted'>{e(provider_label)} ({e(manifest['supermemory_api']['base_url'])}), {e(manifest['supermemory_api']['surface'])}. "
          f"Created {e(manifest['created_at'])}; scored {e(scores['scored_at'])}.</p>"]
     if manifest["is_subset"]:
         b.append("<div class='panel warn'><b>Partial run.</b> Only a subset of the benchmark was run; this is not a benchmark result.</div>")
