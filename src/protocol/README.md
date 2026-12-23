@@ -11,6 +11,7 @@
 | `ledger.py` | Append-only SHA-256 hash-chained HTTP ledger (`ledger.jsonl`) with credential redaction |
 | `transport.py` | Recording HTTP client with bounded retries on transport errors and `408`/`425`/`429`/`5xx` |
 | `supermemory.py` | Supermemory v5 document store client (schema-checked payloads, readiness polling, declared `x-supermemory-reference-date` header) |
+| `krouter.py` | Local KRouter Markdown + SQLite FTS5 provider (`[memory] provider = "krouter"`, zero ingestion LLM tokens) implementing the same v5 HTTP interface via an in-process `httpx.BaseTransport` so every call is ledger-recorded and verified identically |
 | `llm.py` | OpenAI-compatible (with OpenRouter → direct OpenAI fallback) and Anthropic reader/judge clients |
 | `official.py` | SHA-256-verified dataset & upstream script fetcher (`pins.toml`) |
 | `registry.py` | Adapter registry (`longmemeval_s`, `locomo`, `beam`, `atm_bench`) |

@@ -34,6 +34,7 @@ import httpx
 
 from . import official
 from .context import format_context, format_profile
+from .krouter import KROUTER_BASE_URL, KRouterHTTPTransport, KRouterStore
 from .ledger import Ledger, canonical, sha256_text
 from .llm import AnthropicChatClient, ChatClient
 from .supermemory import REFERENCE_DATE_HEADER, Supermemory, namespace_name
@@ -43,6 +44,12 @@ from .types import Benchmark, JudgeOutcome, Question, Unit
 STAGES = ["plan", "ingest", "await", "freeze", "answer", "judge", "score"]
 SEARCH_BODY_FIELDS = {"searchMode", "limit", "threshold", "rerank", "rewriteQuery", "filter", "include"}
 INGEST_BODY_FIELDS = {"dreaming", "taskType"}
+MEMORY_PROVIDERS = {"supermemory", "krouter"}
+KROUTER_CONFIG_FIELDS = {
+    "store_dir", "scripts_dir", "semantic", "decision_gate", "decision_k",
+    "decision_threshold", "decision_page_threshold", "decision_fallback_top_k",
+    "max_chunk_chars", "require_krouter", "rpm",
+}
 
 
 class StageError(Exception):
@@ -182,8 +189,35 @@ class Run:
         self._units_by_key: dict[str, Unit] | None = None
         self._unit_lock = threading.Lock()
         self.ledger = Ledger(self.dir / "ledger.jsonl")
-        self._owns_http = http_client is None
-        self.http = http_client or httpx.Client()
+        self.memory_provider: str = str((cfg.get("memory") or {}).get("provider", "supermemory")).strip().lower()
+        if self.memory_provider not in MEMORY_PROVIDERS:
+            raise StageError(f"[memory].provider must be one of {sorted(MEMORY_PROVIDERS)}, got {self.memory_provider!r}")
+        self._krouter_store: KRouterStore | None = None
+        if self.memory_provider == "krouter":
+            kcfg = cfg.get("krouter") or {}
+            unknown_k = set(kcfg) - KROUTER_CONFIG_FIELDS
+            if unknown_k:
+                raise StageError(f"[krouter] has unknown fields: {sorted(unknown_k)}")
+            raw_store = Path(str(kcfg.get("store_dir", "krouter_store"))).expanduser()
+            store_root = raw_store if raw_store.is_absolute() else self.store_dir / raw_store
+            self._krouter_store = KRouterStore(
+                store_root,
+                scripts_dir=kcfg.get("scripts_dir"),
+                semantic=bool(kcfg.get("semantic", False)),
+                decision_gate=bool(kcfg.get("decision_gate", False)),
+                decision_k=int(kcfg.get("decision_k", 10)),
+                decision_threshold=float(kcfg.get("decision_threshold", 0.15)),
+                decision_page_threshold=float(kcfg.get("decision_page_threshold", 0.10)),
+                decision_fallback_top_k=int(kcfg.get("decision_fallback_top_k", 0)),
+                max_chunk_chars=int(kcfg.get("max_chunk_chars", 0)),
+                require_krouter=bool(kcfg.get("require_krouter", False)),
+            )
+            fallback = getattr(http_client, "_transport", None) if http_client is not None else None
+            self._owns_http = True
+            self.http = httpx.Client(transport=KRouterHTTPTransport(self._krouter_store, fallback=fallback))
+        else:
+            self._owns_http = http_client is None
+            self.http = http_client or httpx.Client()
         tcfg = cfg.get("transport", {})
         self.transport = Transport(
             self.ledger,
@@ -194,13 +228,22 @@ class Run:
         )
         data_dir = Path(cfg["run"].get("data_dir", official.DATA))
         self.bench: Benchmark = benchmark_factory(cfg.get("benchmark", {}), data_dir)
-        smc = cfg["supermemory"]
-        self.sm = Supermemory(
-            self.transport,
-            base_url=smc.get("base_url", "https://api.supermemory.ai"),
-            api_key=self._secret(smc.get("api_key_env", "SUPERMEMORY_API_KEY")),
-            rpm=smc.get("rpm"),
-        )
+        smc = cfg.get("supermemory") or {}
+        if self.memory_provider == "krouter":
+            kcfg = cfg.get("krouter") or {}
+            self.sm = Supermemory(
+                self.transport,
+                base_url=KROUTER_BASE_URL,
+                api_key="krouter-local",
+                rpm=kcfg.get("rpm"),
+            )
+        else:
+            self.sm = Supermemory(
+                self.transport,
+                base_url=smc.get("base_url", "https://api.supermemory.ai"),
+                api_key=self._secret(smc.get("api_key_env", "SUPERMEMORY_API_KEY")),
+                rpm=smc.get("rpm"),
+            )
         self._clients: dict[str, Any] = {}
         self._provider_http = provider_http or {}
         # Model choices are never implicit: each one carries a written reason that is published with the run.
@@ -389,11 +432,22 @@ class Run:
             "code": _git_state(official.REPO),
             "python": sys.version.split()[0],
             "platform": platform.platform(),
+            "memory_provider": (
+                {"kind": "krouter", "backend": self._krouter_store.backend_name}
+                if self._krouter_store is not None
+                else {"kind": "supermemory"}
+            ),
             "supermemory_api": {
                 "base_url": self.sm.base_url,
-                "surface": ("public v5 REST endpoints; one undocumented header on search calls: " + REFERENCE_DATE_HEADER
-                            if self.reference_date_mode else
-                            "public v5 REST endpoints only; no undocumented headers or parameters"),
+                "surface": (
+                    "local KRouter provider speaking the public v5 REST endpoints (zero ingestion LLM tokens)"
+                    if self.memory_provider == "krouter"
+                    else (
+                        "public v5 REST endpoints; one undocumented header on search calls: " + REFERENCE_DATE_HEADER
+                        if self.reference_date_mode
+                        else "public v5 REST endpoints only; no undocumented headers or parameters"
+                    )
+                ),
                 "undocumented_search_headers": [REFERENCE_DATE_HEADER] if self.reference_date_mode else [],
             },
         }
@@ -415,10 +469,15 @@ class Run:
             if src_units.get(unit["key"]) != unit:
                 raise StageError(f"unit {unit['key']!r} differs from what run {self.ingest_from!r} ingested")
         ours, theirs = self.cfg, src_manifest["config"]
-        same = (ours["supermemory"].get("base_url") == theirs["supermemory"].get("base_url")
-                and ours["run"].get("namespace_prefix") == theirs["run"].get("namespace_prefix"))
+        our_prov = (ours.get("memory") or {}).get("provider", "supermemory")
+        their_prov = (theirs.get("memory") or {}).get("provider", "supermemory")
+        same = (
+            our_prov == their_prov
+            and (ours.get("supermemory") or {}).get("base_url") == (theirs.get("supermemory") or {}).get("base_url")
+            and ours["run"].get("namespace_prefix") == theirs["run"].get("namespace_prefix")
+        )
         if not same:
-            raise StageError("ingest_from run used a different Supermemory base URL or namespace prefix")
+            raise StageError("ingest_from run used a different memory provider, base URL, or namespace prefix")
         return {"ingest_from": self.ingest_from, "frozen_at": freeze["frozen_at"], "ledger_seq": freeze["ledger_seq"],
                 "ledger_head": freeze["ledger_head"], "ingest_config": theirs.get("ingest", {}),
                 "note": "Documents were ingested and frozen by the named run; its ledger holds the ingestion evidence."}

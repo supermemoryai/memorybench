@@ -1,0 +1,55 @@
+# KRouter local memory provider on BEAM 1M (35 conversations, ~36.8M tokens, 700 questions).
+# Zero ingestion LLM tokens: documents are stored as dated Markdown and indexed locally with SQLite FTS5.
+[run]
+benchmark = "beam"
+namespace_prefix = "krouter"
+
+[memory]
+provider = "krouter"
+
+[krouter]
+store_dir = "krouter_store"
+semantic = false
+decision_gate = false
+max_chunk_chars = 12000
+
+[benchmark]
+tier = "1M"
+max_doc_bytes = 20000
+
+[transport]
+max_attempts = 8
+
+[ingest]
+concurrency = 8
+poll_seconds = 0
+
+[search]
+limit = 10
+
+[context]
+order = "chronological"
+
+[answer]
+concurrency = 16
+
+[providers.openai]
+type = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+model_prefix = "openai/"
+
+[providers.anthropic]
+type = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[judge]
+provider = "openai"
+concurrency = 32
+
+[reader]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+rationale = """Matches MemoryBench's published BEAM preset reader so results are directly comparable."""
+drop_params = ["temperature"]
+params = { max_tokens = 16000 }
