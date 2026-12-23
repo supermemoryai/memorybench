@@ -36,7 +36,8 @@ from . import official
 from .context import format_context, format_profile
 from .ledger import Ledger, canonical, sha256_text
 from .llm import AnthropicChatClient, ChatClient
-from .supermemory import REFERENCE_DATE_HEADER, Supermemory, namespace_name
+from .providers import ProviderContext, create_provider
+from .providers.supermemory import REFERENCE_DATE_HEADER, namespace_name
 from .transport import CallFailed, Transport
 from .types import Benchmark, JudgeOutcome, Question, Unit
 
@@ -76,6 +77,12 @@ def _git_state(root: Path) -> dict:
         except Exception:
             return ""
 
+    if not official.IN_CHECKOUT:
+        # A wheel can run inside an unrelated Git repository.
+        import importlib.metadata
+
+        direct = json.loads(importlib.metadata.distribution("memorybench").read_text("direct_url.json") or "{}")
+        return {"commit": direct.get("vcs_info", {}).get("commit_id"), "dirty": None, "source_sha256": _source_sha256()}
     return {"commit": run("rev-parse", "HEAD") or None, "dirty": bool(run("status", "--porcelain")),
             "source_sha256": _source_sha256()}
 
@@ -152,6 +159,10 @@ class Run:
                     for name, pcfg in cfg["providers"].items()
                 },
             }
+        for key in ("id", "ingest_from", "answers_from"):
+            value = cfg["run"].get(key)
+            if value is not None and (not value or value in {".", ".."} or Path(value).name != value):
+                raise StageError(f"[run].{key} must name one run")
         self.cfg = cfg
         self.log = log
         self._sleep = sleep
@@ -194,13 +205,9 @@ class Run:
         )
         data_dir = Path(cfg["run"].get("data_dir", official.DATA))
         self.bench: Benchmark = benchmark_factory(cfg.get("benchmark", {}), data_dir)
-        smc = cfg["supermemory"]
-        self.sm = Supermemory(
-            self.transport,
-            base_url=smc.get("base_url", "https://api.supermemory.ai"),
-            api_key=self._secret(smc.get("api_key_env", "SUPERMEMORY_API_KEY")),
-            rpm=smc.get("rpm"),
-        )
+        self.provider_name = cfg["run"].get("memory_provider", "supermemory")
+        smc = cfg.get(self.provider_name, {})
+        self.memory = create_provider(self.provider_name, ProviderContext(self.transport, self.store_dir, smc, self._secret))
         self._clients: dict[str, Any] = {}
         self._provider_http = provider_http or {}
         # Model choices are never implicit: each one carries a written reason that is published with the run.
@@ -210,7 +217,7 @@ class Run:
                 cfg.get("judge", {}).get("override_rationale", "")).strip():
             raise StageError("[judge].override_rationale is required when the official judge model is replaced")
         # Optional and always a recorded deviation: tell search which date is "now" for each question.
-        self.reference_date_mode: str | None = smc.get("reference_date")
+        self.reference_date_mode: str | None = smc.get("reference_date") if self.provider_name == "supermemory" else None
         if self.reference_date_mode not in (None, "question"):
             raise StageError('[supermemory].reference_date must be absent or "question"')
         if self.reference_date_mode and not str(smc.get("reference_date_rationale", "")).strip():
@@ -250,6 +257,8 @@ class Run:
 
     def namespace(self, unit_key: str) -> str:
         r = self.cfg["run"]
+        if r.get("namespace_style") == "compact":
+            return namespace_name("_".join([r.get("namespace_prefix", "mb"), self.ingest_from or r["id"], unit_key]))
         return namespace_name(r.get("namespace_prefix", "memorybench"), self.bench.name, self.ingest_from or r["id"], unit_key)
 
     # ------------------------------------------------------------------- plan
@@ -300,8 +309,10 @@ class Run:
                 questions = [q for q in questions if q.qid in wanted]
                 if len(questions) != len(wanted):
                     raise StageError("[run.subset].question_ids names questions that are not in the selected units")
-            if subset.get("limit"):
-                questions = questions[: int(subset["limit"])]
+            if "limit" in subset:
+                if type(subset["limit"]) is not int or subset["limit"] < 1:
+                    raise StageError("[run.subset].limit must be a positive integer")
+                questions = questions[:subset["limit"]]
                 keep_units = {q.unit for q in questions}
                 units = [u for u in units if u.key in keep_units]
         qids = [q.qid for q in questions]
@@ -330,6 +341,8 @@ class Run:
             ],
             "questions": [{"qid": q.qid, "unit": q.unit, "qtype": q.qtype} for q in questions],
         }
+        if len({unit["namespace"] for unit in plan["units"]}) != len(units):
+            raise StageError("two units would share a memory namespace")
         plan_sha = sha256_text(canonical(plan))
         manifest_path = self.dir / "manifest.json"
         if manifest_path.exists():
@@ -389,9 +402,11 @@ class Run:
             "code": _git_state(official.REPO),
             "python": sys.version.split()[0],
             "platform": platform.platform(),
-            "supermemory_api": {
-                "base_url": self.sm.base_url,
-                "surface": ("public v5 REST endpoints; one undocumented header on search calls: " + REFERENCE_DATE_HEADER
+            "memory_provider": self.provider_name,
+            "supermemory_api" if self.provider_name == "supermemory" else "memory_api": {
+                "base_url": self.memory.base_url,
+                "surface": (self.provider_name if self.provider_name != "supermemory" else
+                            "public v5 REST endpoints; one undocumented header on search calls: " + REFERENCE_DATE_HEADER
                             if self.reference_date_mode else
                             "public v5 REST endpoints only; no undocumented headers or parameters"),
                 "undocumented_search_headers": [REFERENCE_DATE_HEADER] if self.reference_date_mode else [],
@@ -415,10 +430,12 @@ class Run:
             if src_units.get(unit["key"]) != unit:
                 raise StageError(f"unit {unit['key']!r} differs from what run {self.ingest_from!r} ingested")
         ours, theirs = self.cfg, src_manifest["config"]
-        same = (ours["supermemory"].get("base_url") == theirs["supermemory"].get("base_url")
+        same = (self.provider_name == theirs["run"].get("memory_provider", "supermemory")
+                and ours.get(self.provider_name, {}) == theirs.get(self.provider_name, {})
+                and ours.get("ingest", {}).get("body") == theirs.get("ingest", {}).get("body")
                 and ours["run"].get("namespace_prefix") == theirs["run"].get("namespace_prefix"))
         if not same:
-            raise StageError("ingest_from run used a different Supermemory base URL or namespace prefix")
+            raise StageError("ingest_from run used a different provider, ingestion settings or namespace prefix")
         return {"ingest_from": self.ingest_from, "frozen_at": freeze["frozen_at"], "ledger_seq": freeze["ledger_seq"],
                 "ledger_head": freeze["ledger_head"], "ingest_config": theirs.get("ingest", {}),
                 "note": "Documents were ingested and frozen by the named run; its ledger holds the ingestion evidence."}
@@ -430,6 +447,8 @@ class Run:
         strip = lambda b: {k: v for k, v in (b or {}).items() if k not in judge_only}  # noqa: E731
         if src["benchmark"] != self.bench.name or strip(src["config"].get("benchmark")) != strip(self.cfg.get("benchmark")):
             raise StageError("answers_from run used a different benchmark or protocol setting")
+        if any(self.cfg.get(section, {}) != src["config"].get(section, {}) for section in ("context", "recall", "search")):
+            raise StageError("a re-judging run must reuse the source retrieval settings")
         if self.cfg["reader"] != src["config"]["reader"]:
             raise StageError("a re-judging run cannot change the reader; omit [reader] or copy it unchanged")
         src_q = {q["qid"]: q for q in read_json(self.answers_dir / "plan.json")["questions"]}
@@ -505,7 +524,7 @@ class Run:
                 if sha256_text(doc.content) != planned[doc.id]["sha256"]:
                     raise StageError(f"content of {doc.id} changed since plan")
                 body = self._doc_body(unit, doc)
-                res = self.sm.add_document(pu["namespace"], body, tags={"unit": unit.key, "doc": doc.id})
+                res = self.memory.add_document(pu["namespace"], body, tags={"unit": unit.key, "doc": doc.id})
                 rec["docs"].append({
                     "id": doc.id,
                     "server_id": (res.body or {}).get("id"),
@@ -531,7 +550,7 @@ class Run:
     def _make_room(self, pu: dict, unit: Unit, rec: dict, path: Path, polls: dict, limit: int) -> None:
         """Block until fewer than `limit` posted documents of this namespace are still in processing."""
         icfg = self.cfg.get("ingest", {})
-        first = icfg.get("wait_first_poll_seconds", 0)
+        first = 0 if getattr(self.memory, "synchronous", False) else icfg.get("wait_first_poll_seconds", 0)
         interval = icfg.get("wait_poll_seconds", 10)
         backoff = float(icfg.get("wait_poll_backoff", 1.5))
         max_interval = float(icfg.get("wait_poll_max_seconds", 120.0))
@@ -580,7 +599,7 @@ class Run:
         memory_stage = icfg.get("body", {}).get("taskType", "memory") == "memory"
         missing = False
         try:
-            res = self.sm.get_document(pu["namespace"], doc_id, tags={"unit": unit.key, "doc": entry["id"]})
+            res = self.memory.get_document(pu["namespace"], doc_id, tags={"unit": unit.key, "doc": entry["id"]})
             seq = res.seq
             system = (res.body or {}).get("system") or {}
         except CallFailed as exc:
@@ -605,11 +624,11 @@ class Run:
             doc = next(d for d in unit.docs if d.id == entry["id"])
             note = {"id": doc_id, "n": len(tries) + 1, "at": _now(), "reason": reason, "reported_seq": seq}
             if stuck:
-                gone = self.sm.delete_documents(pu["namespace"], [doc_id], tags={"unit": unit.key, "doc": doc.id})
+                gone = self.memory.delete_documents(pu["namespace"], [doc_id], tags={"unit": unit.key, "doc": doc.id})
                 note["delete_seq"] = gone.seq
                 if (gone.body or {}).get("errors"):
                     raise StageError(f"{unit.key}: could not delete stuck document {doc_id}: {(gone.body or {}).get('errors')}")
-            again = self.sm.add_document(pu["namespace"], self._doc_body(unit, doc),
+            again = self.memory.add_document(pu["namespace"], self._doc_body(unit, doc),
                                          tags={"unit": unit.key, "doc": doc.id, "repost": len(tries) + 1})
             note.update({"ledger_seq": again.seq, "attempt_seqs": again.seqs})
             rec["reposts"].append(note)
@@ -647,7 +666,7 @@ class Run:
                 seen: dict[str, tuple[dict, int]] = {}
                 cursor = None
                 while True:
-                    res = self.sm.list_documents(pu["namespace"], limit=100, cursor=cursor, tags={"unit": pu["key"]})
+                    res = self.memory.list_documents(pu["namespace"], limit=100, cursor=cursor, tags={"unit": pu["key"]})
                     for item in (res.body or {}).get("documents") or []:
                         seen[item.get("id")] = (item.get("system") or {}, res.seq)
                     page = (res.body or {}).get("pagination") or {}
@@ -655,7 +674,7 @@ class Run:
                     if not cursor or not page.get("hasMore", True):
                         break
                 for doc_id in wanted - set(seen):
-                    res = self.sm.get_document(pu["namespace"], doc_id, tags={"unit": pu["key"], "doc": doc_id})
+                    res = self.memory.get_document(pu["namespace"], doc_id, tags={"unit": pu["key"], "doc": doc_id})
                     seen[doc_id] = ((res.body or {}).get("system") or {}, res.seq)
                 pending = []
                 for doc_id in sorted(wanted):
@@ -671,7 +690,7 @@ class Run:
                                              f"{len(tries)} re-post(s) (ledger seq {seq})")
                         unit = self._unit(pu["key"])
                         doc = next(d for d in unit.docs if d.id == doc_id or by_server.get(doc_id) == d.id)
-                        res = self.sm.add_document(pu["namespace"], self._doc_body(unit, doc),
+                        res = self.memory.add_document(pu["namespace"], self._doc_body(unit, doc),
                                                    tags={"unit": pu["key"], "doc": doc.id, "repost": len(tries) + 1})
                         rec["reposts"].append({"id": doc_id, "n": len(tries) + 1, "at": _now(), "reported_failed_seq": seq,
                                                "ledger_seq": res.seq, "attempt_seqs": res.seqs})
@@ -779,7 +798,7 @@ class Run:
                 ref, ref_source = reference_date(q)
                 ref_rec = {"reference_date": {"header": REFERENCE_DATE_HEADER, "value": ref, "source": ref_source}} if ref else {}
                 try:
-                    sres = self.sm.search(ns, body, tags=tags, reference_date=ref)
+                    sres = self.memory.search(ns, body, tags=tags, reference_date=ref)
                 except CallFailed as exc:
                     trace.update({
                         "search": {"request": body, **ref_rec, "error": str(exc), "attempt_seqs": exc.seqs},
@@ -793,7 +812,7 @@ class Run:
                                    "latency_ms": sres.latency_ms, "ledger_seq": sres.seq, "attempt_seqs": sres.seqs}
                 write_json(path, trace)
             if use_profile and "profile" not in trace:
-                pres = self.sm.profile(ns, {}, tags=tags)
+                pres = self.memory.profile(ns, {}, tags=tags)
                 trace["profile"] = {"response": pres.body, "ledger_seq": pres.seq}
                 write_json(path, trace)
             results = (trace["search"]["response"] or {}).get("results") or []

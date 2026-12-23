@@ -180,3 +180,34 @@ def test_end_to_end_offline_on_three_real_questions(tmp_path):
     assert trace["answer"]["request"]["messages"][1]["content"].count("Current date: " + trace["question_date"]) == 1
     judge_bodies = [b for b in llm.requests if "Answer yes or no only" in b["messages"][-1]["content"]]
     assert all(b["model"] == "gpt-4o-2024-08-06" and b["max_tokens"] == 10 and b["temperature"] == 0 for b in judge_bodies)
+
+    from protocol.cli import main
+
+    assert main(["export-envelope", str(run.dir)]) == 0
+    output = run.dir / "envelope"
+    exported = json.loads((output / "run.json").read_text())
+    assert exported["origin"] == "modded"  # The test double replaced the reader.
+    assert "agent_harness" in exported["bricks_diff"]
+    assert exported["verification"]["partial"] is True
+    assert exported["scoreboard"]["primary_metric"] == "overall_accuracy"
+    assert exported["scoreboard"]["total"] == 3
+    assert exported["scoreboard"]["score"] == json.loads((run.dir / "scores.json").read_text())["results"]["overall_accuracy"]
+    case = json.loads((output / "cases" / f"{trace['qid']}.json").read_text())
+    assert case["reference"] == trace["gold"]
+    assert case["attempt"]["answer"] == trace["answer"]["response_text"]
+    assert case["evidence"]["retrieved_context"] == trace["context"]
+    assert case["verdict"]["score"] == trace["judge"]["score"]
+    assert "diagnosis" not in case
+    # Cloud reports roll up the official score sheet and wrap the original traces.
+    (run.dir / "report.json").write_text(json.dumps({"official": json.loads((run.dir / "scores.json").read_text())}))
+    (run.dir / "scores.json").unlink()
+    (run.dir / "verification.json").write_text('{"verifyOk": true, "auditOk": true}')
+    (run.dir / "results").mkdir()
+    for path in (run.dir / "questions").glob("*.json"):
+        (run.dir / "results" / path.name).write_text(json.dumps({"trace": json.loads(path.read_text())}))
+        path.unlink()
+    assert main(["export-envelope", str(run.dir), "--output", str(tmp_path / "cloud")]) == 0
+    assert json.loads((tmp_path / "cloud/run.json").read_text()) == exported
+    (run.dir / "ledger.jsonl").write_text("")
+    assert main(["export-envelope", str(run.dir), "--output", str(tmp_path / "corrupt")]) == 1
+    assert not (tmp_path / "corrupt" / "run.json").exists()

@@ -128,6 +128,9 @@ describe("cloud runner Python routing and argument construction", () => {
         repoRoot
       )
     ).toBe(true)
+    const local = { runId: "local", benchmark: "longmemeval", provider: "lexical" }
+    expect(shouldUsePythonProtocolRunner(local, repoRoot)).toBe(true)
+    expect(buildPythonRunCliArgs(local, "/tmp", repoRoot).slice(-2)).toEqual(["--provider", "lexical"])
     expect(
       shouldUsePythonProtocolRunner(
         { runId: "r4", benchmark: "beam", provider: "mem0", preset: "beam100k" },

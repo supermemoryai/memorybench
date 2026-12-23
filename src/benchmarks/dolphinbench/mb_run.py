@@ -39,7 +39,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MB_ROOT = HERE.parents[2]  # the repository: this file is src/benchmarks/dolphinbench/mb_run.py
-DATA = MB_ROOT / "data" / "dolphinbench"
+IS_CHECKOUT = HERE.parents[1].name == "src" and (MB_ROOT / "pyproject.toml").is_file()
+DATA = (MB_ROOT if IS_CHECKOUT else Path.cwd()) / "data" / "dolphinbench"
 RELEASE = Path(os.environ.get("DOLPHINBENCH_ROOT", DATA / "release"))
 RUNS = DATA / "runs"
 REPO = "https://github.com/mem0ai/dolphinbench.git"
@@ -82,7 +83,7 @@ def write_run(directory: Path, config: dict, name: str, output="output"):
         "release": os.path.relpath(RELEASE, directory), "output": output,
         "adapter": adapter, "options": options}, sort_keys=False))
     # None when this is not a git checkout (a copied tree); the driver files' hashes are in the run's identity either way
-    sha = subprocess.run(["git", "-C", str(MB_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    sha = subprocess.run(["git", "-C", str(MB_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() if IS_CHECKOUT else None
     (directory / "provenance.json").write_text(json.dumps(
         {"memorybench_git_sha": sha or None, "dolphinbench_commit": PINNED, "judge_transport": judge_transport(),
          "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
@@ -205,11 +206,29 @@ def ingest(args):
     return parallel_stage("ingest", run_yaml, args)
 
 
+def seal_run(directory):
+    """Capture the rubric only after the agent has finished every test."""
+    sys.path.insert(0, str(HERE.parents[1]))
+    from protocol.composite_ledger import seal
+
+    if subprocess.check_output(["git", "-C", str(RELEASE), "rev-parse", "HEAD"], text=True).strip() != PINNED:
+        raise ValueError("DolphinBench checkout differs from the pinned release")
+    runner = runner_module()
+    # read_release already points at the pilot slice for pilot and retest runs.
+    release = runner.read_release(RELEASE)
+    cases = {p: {str(t["id"]).zfill(3): {"task": t["test"], "reference": t["grade"]}
+                 for t in part["tests"]} for p, part in release.items()}
+    runner.save(directory / "output" / "eval_cases.json", cases)
+    seal(directory, "dolphinbench", PINNED)
+
+
 def evaluate(args):
     run_yaml = run_dir(args.run) / "run.yaml"
-    if args.sequential:
-        return official("evaluate", run_yaml, args.confirm_paid_calls)
-    return parallel_stage("evaluate", run_yaml, args)
+    result = (official("evaluate", run_yaml, args.confirm_paid_calls) if args.sequential
+              else parallel_stage("evaluate", run_yaml, args))
+    if not result:
+        seal_run(run_yaml.parent)
+    return result
 
 
 def parallel_stage(stage, run_yaml, args):
@@ -272,6 +291,8 @@ def pilot(args):
         code = runner.main([stage, "--config", str(run_yaml), *paid_flag(args.confirm_paid_calls)])
         if code:
             return code
+    if args.grade:
+        seal_run(directory)
     report(directory / "output", directory / "run.yaml", extrapolate=True)
 
 
@@ -343,6 +364,7 @@ def retest(args):
     code = runner.main(["evaluate", "--config", str(run_yaml), *paid_flag(args.confirm_paid_calls)])
     if code:
         return code
+    seal_run(directory)
     grades = [json.loads(f.read_text()) for f in sorted((output / "grades").glob("*/*.json"))]
     print(f"retest of {args.run}: {passed_tests(grades)}/{len(grades)} passed; changed: "
           f"{json.loads((directory / 'retest.json').read_text())['changed']}")
@@ -371,9 +393,9 @@ def reconcile(args):
         if hasattr(harness, "reconcile"):
             done = harness.reconcile(phase, persona, item)
             note = f" ({done})" if done else ""
-        elif phase == "ingestion" and harness.provider == "supermemory":
-            if harness._memory(persona, writable=True, phase="ingestion").delete_document(f"{persona}-{item}"):
-                note = " (deleted its partial capture)"
+        elif (phase == "ingestion" and harness.provider == "supermemory"
+              and harness._memory(persona, writable=True, phase="ingestion").delete_document(f"{persona}-{item}")):
+            note = " (deleted its partial capture)"
         for suffix in (".inflight", ".returned"):
             marker.with_suffix(suffix).unlink(missing_ok=True)
         print(f"{phase}/{persona}/{item}: cleared, reruns on resume{note}")

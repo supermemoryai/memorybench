@@ -521,6 +521,17 @@ def test_end_to_end_offline_official_f1_on_one_conversation(tmp_path, raw):
     assert len(sm.namespaces) == 1 and sum(len(v) for v in sm.namespaces.values()) == 19
     report = verify_run(run.dir, LoCoMo({}, None).aggregate)
     assert report["ok"], [c for c in report["checks"] if not c["ok"]]
+    from protocol.cli import main
+
+    assert main(["export-envelope", str(run.dir)]) == 0
+    exported = json.loads((run.dir / "envelope/run.json").read_text())
+    aggregate = json.loads((run.dir / "scores.json").read_text())["results"]
+    assert exported["scoreboard"]["primary_metric"] == aggregate["headline"]
+    assert exported["scoreboard"]["score"] == aggregate[aggregate["headline"]]
+    assert exported["scoreboard"]["passed"] is None
+    assert set(exported["bricks"]) == {"task_set", "memory_target", "agent_harness", "grader"}
+    assert sum(r["total"] for r in exported["scoreboard"]["categories"]) == exported["scoreboard"]["total"]
+
 
     # One reader call per question with the official settings, and no judge call at all.
     assert len(llm.requests) == 199
@@ -569,6 +580,17 @@ def test_end_to_end_offline_mem0_judge_on_a_subset(tmp_path):
     assert plan["n_questions"] == 30 and all(q["qtype"] != "adversarial" for q in plan["questions"])
     report = verify_run(run.dir, LoCoMo(cfg, None).aggregate)
     assert report["ok"], [c for c in report["checks"] if not c["ok"]]
+    from protocol.cli import main
+
+    assert main(["export-envelope", str(run.dir)]) == 0
+    exported = json.loads((run.dir / "envelope/run.json").read_text())
+    aggregate = json.loads((run.dir / "scores.json").read_text())["results"]
+    assert exported["scoreboard"]["primary_metric"] == aggregate["headline"]
+    assert exported["scoreboard"]["score"] == aggregate[aggregate["headline"]]
+    assert exported["scoreboard"]["passed"] is None
+    assert set(exported["bricks"]) == {"task_set", "memory_target", "agent_harness", "grader"}
+    assert sum(r["total"] for r in exported["scoreboard"]["categories"]) == exported["scoreboard"]["total"]
+
 
     judge_bodies = [b for b in llm.requests if "Your task is to label an answer" in b["messages"][-1]["content"]]
     assert len(judge_bodies) == 60 and len(llm.requests) == 90

@@ -1,4 +1,4 @@
-"""MemoryBench CLI: list | fetch | run | verify | audit | report | compare.
+"""MemoryBench CLI: list | fetch | run | verify | audit | report | compare | export-envelope.
 
 Run via `memorybench <command>` (after `pip install -e .` or `uv run memorybench`)
 or `PYTHONPATH=src python -m protocol.cli <command>`.
@@ -14,17 +14,17 @@ import sys
 import tomllib
 from pathlib import Path
 
-from . import audit, compare, official, registry
-from .pipeline import STAGES, Run, StageError
+from . import audit, compare, composites, official, registry
+from .pipeline import STAGES, Run, StageError, safe_name
 from .verify import verify_run
 
 DEFAULT_CONFIGS: dict[str, str] = {
-    "beam": "src/benchmarks/beam/configs/beam100k.toml",
-    "longmemeval": "src/benchmarks/longmemeval/configs/lme.toml",
-    "longmemeval_s": "src/benchmarks/longmemeval/configs/lme.toml",
-    "locomo": "src/benchmarks/locomo/configs/locomo.toml",
-    "atmbench": "src/benchmarks/atmbench/configs/atm.toml",
-    "atm_bench": "src/benchmarks/atmbench/configs/atm.toml",
+    "beam": "benchmarks/beam/configs/beam100k.toml",
+    "longmemeval": "benchmarks/longmemeval/configs/lme.toml",
+    "longmemeval_s": "benchmarks/longmemeval/configs/lme.toml",
+    "locomo": "benchmarks/locomo/configs/locomo.toml",
+    "atmbench": "benchmarks/atmbench/configs/atm.toml",
+    "atm_bench": "benchmarks/atmbench/configs/atm.toml",
 }
 
 BENCHMARK_FOLDERS: dict[str, str] = {
@@ -50,9 +50,11 @@ def resolve_config_path(config: str | None, benchmark: str | None, preset: str |
         if key == "dolphinbench":
             raise SystemExit("DolphinBench uses its upstream driver: python src/benchmarks/dolphinbench/mb_run.py --help")
         raise SystemExit(f"unknown benchmark {benchmark!r}; run `memorybench list` to see available benchmarks")
+    if preset and (preset != safe_name(preset) or preset in {".", ".."}):
+        raise SystemExit("preset must be a single name")
     if preset and preset != "published":
-        return official.REPO / "src" / "benchmarks" / folder / "configs" / f"{preset}.toml"
-    return official.REPO / DEFAULT_CONFIGS[key]
+        return official.SRC / "benchmarks" / folder / "configs" / f"{preset}.toml"
+    return official.SRC / DEFAULT_CONFIGS[key]
 
 
 def load_config(path: Path, run_id: str | None) -> dict:
@@ -100,6 +102,8 @@ def cmd_fetch(args) -> int:
 def cmd_run(args) -> int:
     cfg_path = resolve_config_path(args.config, args.benchmark, args.preset)
     cfg = load_config(cfg_path, args.run_id)
+    if args.provider:
+        cfg["run"]["memory_provider"] = args.provider
     if args.namespace_suffix:
         run_cfg = cfg["run"]
         run_cfg["namespace_prefix"] = run_cfg.get("namespace_prefix", "memorybench") + "-" + args.namespace_suffix
@@ -115,14 +119,15 @@ def cmd_run(args) -> int:
     run_dir = Path(args.runs_dir) / cfg["run"]["id"]
     factory = registry.get(cfg["run"]["benchmark"])
     stages = STAGES if args.stage == "all" else args.stage.split(",")
-    run = Run(run_dir, cfg, factory)
     try:
-        run.run(stages)
-    except StageError as exc:
+        run = Run(run_dir, cfg, factory)
+        try:
+            run.run(stages)
+        finally:
+            run.close()
+    except (StageError, ValueError, official.PinError) as exc:
         print(f"STOPPED: {exc}", file=sys.stderr)
         return 1
-    finally:
-        run.close()
     scores = run_dir / "scores.json"
     if "score" in stages and scores.exists():
         print(json.dumps(json.loads(scores.read_text())["results"], indent=1))
@@ -137,8 +142,20 @@ def adapter_of(run_dir: Path):
     return factory(cfg.get("benchmark", {}), Path(cfg["run"].get("data_dir", official.DATA)))
 
 
+def check_composite(directory: Path) -> int:
+    try:
+        run = composites.check(directory)
+    except (OSError, TypeError, KeyError, ValueError) as exc:
+        print(f"Invalid upstream run: {exc}", file=sys.stderr)
+        return 1
+    print(f"VERIFIED upstream artifact ledger, coverage and scores for {run['scoreboard']['total']} cases")
+    return 0
+
+
 def cmd_verify(args) -> int:
     run_dir = Path(args.run_dir)
+    if composites.is_composite(run_dir):
+        return check_composite(run_dir)
     bench = adapter_of(run_dir)
     report = verify_run(run_dir, bench.aggregate, getattr(bench, "row_extras", None))
     for c in report["checks"]:
@@ -149,7 +166,12 @@ def cmd_verify(args) -> int:
 
 
 def cmd_audit(args) -> int:
-    return audit.audit_runs([Path(p) for p in args.run_dirs])
+    roots = [Path(p) for p in args.run_dirs]
+    native = [path for path in roots if not composites.is_composite(path)]
+    results = [check_composite(path) for path in roots if path not in native]
+    if native:
+        results.append(audit.audit_runs(native))
+    return int(any(results))
 
 
 def cmd_report(args) -> int:
@@ -161,8 +183,33 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_export(args) -> int:
+    from .envelope import export_run
+
+    directory = Path(args.run_dir)
+    try:
+        out = args.output or directory / "envelope"
+        if out.resolve() == directory.resolve():
+            raise ValueError("use a separate envelope directory")
+        if composites.is_composite(directory):
+            composites.check(directory, out)
+            print(out / "run.json")
+        else:
+            print(export_run(directory, adapter_of(directory), out))
+        return 0
+    except (ValueError, KeyError, TypeError, OSError, StageError, official.PinError) as exc:
+        print(f"Cannot export: {exc}", file=sys.stderr)
+        return 1
+
+
 def cmd_compare(args) -> int:
     return compare.compare_runs(Path(args.run_a), Path(args.run_b), args.show)
+
+
+def positive_limit(value: str) -> int:
+    if int(value) <= 0:
+        raise argparse.ArgumentTypeError("limit must be positive")
+    return int(value)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -182,10 +229,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("-b", "--benchmark", help="benchmark name (beam, longmemeval, locomo, atmbench)")
     r.add_argument("--preset", help="preset config name (e.g. published, beam100k, beam1m, beam10m)")
     r.add_argument("-r", "--run-id", help="run identifier (also used for checkpoint resume)")
+    r.add_argument("--provider", help="memory provider (supermemory, lexical, or an installed provider)")
     r.add_argument("--runs-dir", default=str(official.RUNS), help="where run directories go (default: data/protocol/runs)")
     r.add_argument("--namespace-suffix", help="isolate a fresh Cloud run with a reused ID")
     r.add_argument("--stage", default="all", help=f"'all' or a comma list of: {', '.join(STAGES)}")
-    r.add_argument("--limit", type=int, help="cap total questions (smoke tests)")
+    r.add_argument("--limit", type=positive_limit, help="cap total questions (smoke tests)")
     r.add_argument("--benchmark-config", help="JSON overrides merged into [benchmark]")
     r.add_argument("--answering-model", help="override [reader].model")
     r.add_argument("--judge", help="override [benchmark].judge_model_override")
@@ -202,6 +250,11 @@ def main(argv: list[str] | None = None) -> int:
     h = sub.add_parser("report", help="write a browsable HTML report (index + one page per question) into the run directory")
     h.add_argument("run_dir")
     h.set_defaults(fn=cmd_report)
+
+    export = sub.add_parser("export-envelope", help="verify and export run.json and one case file per question")
+    export.add_argument("run_dir")
+    export.add_argument("-o", "--output", type=Path, help="destination (default: <run_dir>/envelope)")
+    export.set_defaults(fn=cmd_export)
 
     c = sub.add_parser("compare", help="compare two finished runs question by question")
     c.add_argument("run_a")

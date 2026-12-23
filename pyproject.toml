@@ -65,3 +65,6 @@ known-first-party = [
     "mb_agent", "mb_harness", "mb_hermes", "mb_hermes_shim", "mb_judge", "mb_memory", "mb_proxy",
 ]
 known-third-party = ["examples", "graders", "harness", "reference"]
+
+[tool.setuptools.package-data]
+"*" = ["pins.toml", "configs/*.toml", "configs/*.json", "requirements.lock"]

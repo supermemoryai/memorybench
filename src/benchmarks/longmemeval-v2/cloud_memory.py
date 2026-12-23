@@ -28,8 +28,9 @@ class CloudMemory(Memory):
         self.poll_interval_seconds = float(params.get("poll_interval_seconds", 5.0))
         self.search_limit = int(params.get("search_limit", 10))
         self.include_related = bool(params.get("include_related", False))
+        origin = params.get("base_url", "https://api.supermemory.ai").rstrip("/")
         self.client = httpx.Client(
-            base_url=f"https://api.supermemory.ai/ns/{self.namespace}/",
+            base_url=f"{origin}/ns/{self.namespace}/",
             headers={"Authorization": f"Bearer {os.environ['SUPERMEMORY_API_KEY']}"},
             timeout=90,
         )

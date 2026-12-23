@@ -28,7 +28,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import official
+from . import artifacts, official
 from .context import format_profile
 from .ledger import read_ledger
 
@@ -69,7 +69,8 @@ def audit(run: Path) -> list[tuple[str, bool, str]]:
     bench = manifest["benchmark"]
     cfg_b = manifest["config"].get("benchmark", {})
     checks: list[tuple[str, bool, str]] = []
-    traces = [json.loads(p.read_text()) for p in sorted((run / "questions").glob("*.json"))]
+    plan = json.loads((run / "plan.json").read_text())
+    traces = [t for q in plan["questions"] if (t := artifacts.trace(run, q["qid"]))]
 
     # 1. ingestion: this run's own ledger, and the ledger of the run whose store it reused (ingest_from)
     bad_keys = bad_meta = labelled = n_docs = 0
@@ -142,7 +143,7 @@ def audit(run: Path) -> list[tuple[str, bool, str]]:
         type_outside += bool(re.search(r"[-_ ]", qtype)) and qtype in rest
         skeletons.setdefault(t["unit"] if bench == "locomo" else "", set()).add(hashlib.sha256(skeleton.encode()).hexdigest())
     varying = {u: len(v) for u, v in skeletons.items() if len(v) != 1}
-    if bench == "locomo" and cfg_b.get("protocol") == "official_f1":
+    if bench == "locomo" and cfg_b.get("protocol", "official_f1") == "official_f1":
         # The authors' own QA prompt has a second form for category 5 and embeds answer options there.
         checks.append(("reader prompt: the authors' two official templates only", all(n <= 60 for n in varying.values()), str(varying)))
     else:

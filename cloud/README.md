@@ -1,5 +1,7 @@
 # MemoryBench Cloud Runner
 
+This optional template runs in your own Cloudflare account. Select `supermemory` or `lexical` for the shared Python pipeline. The standalone LongMemEval-V2 driver currently supports Supermemory. The lexical baseline still calls the configured reader and judge.
+
 Run long benchmarks (**BEAM 100K/500K/1M/10M**, **LongMemEval-S**, **LongMemEval-V2**, **LoCoMo**, **ATM-Bench**) on Cloudflare Containers with automatic R2 checkpoints, verification, and HTML reports — no laptop or personal Cloudflare login required.
 
 ```text
@@ -155,7 +157,7 @@ curl -sS "$RUNNER_URL/reports/<runId>/report/index.html" \
 
 ## 5. Deploying & Repo Configuration
 
-Pushes to `main` touching `pyproject.toml`, `src/**`, `cloud/**`, or `Dockerfile` automatically deploy `prod` via `.github/workflows/cloud-deploy.yml` (or trigger **Cloud Runner Deploy** manually for `prod` / `staging`).
+Run **Cloud Runner Deploy** manually in your own repository for `prod` or `staging`. Configure the URL and credentials below before launching a benchmark. Pushes never create or replace a deployment.
 
 **Required GitHub Secrets** (`Settings → Secrets and variables → Actions → Secrets`):
 - `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`

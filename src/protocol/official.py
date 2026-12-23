@@ -14,6 +14,7 @@ Each benchmark lists what it pins in `src/benchmarks/<name>/pins.toml`. Fetched 
 from __future__ import annotations
 
 import ast
+import os
 import shlex
 import tomllib
 import urllib.request
@@ -23,8 +24,9 @@ from typing import Any
 from .ledger import sha256_file
 
 SRC = Path(__file__).resolve().parent.parent  # src/: this package and benchmarks/ live here
-REPO = SRC.parent
-DATA = REPO / "data" / "protocol"  # everything this runner writes; data/ is git-ignored
+IN_CHECKOUT = SRC.name == "src" and (SRC.parent / "pyproject.toml").is_file()
+REPO = SRC.parent if IN_CHECKOUT else Path.cwd()
+DATA = Path(os.environ.get("MEMORYBENCH_DATA", REPO / "data" / "protocol"))
 CACHE = DATA / "cache"
 RUNS = DATA / "runs"
 

@@ -4,7 +4,7 @@
 
 MemoryBench runs published memory benchmarks against their **authors' own datasets, prompts, and Python evaluators** at SHA-256-pinned commits, logs every HTTP call to a hash-chained ledger, and lets anyone independently verify, audit, and inspect every question in a finished run.
 
-> **Provider scope:** MemoryBench is starting with **Supermemory** end-to-end on this unified Python runner so every benchmark, verifier, and cloud job is rock-solid first. Other memory providers will be added back on top of the same interface.
+Choose Supermemory, the included lexical baseline or [an installed memory provider](src/protocol/providers/README.md). The same pipeline verifies each provider’s calls. The two standalone upstream drivers use their own memory integration and artifact ledgers.
 
 ## Supported Benchmarks
 
@@ -13,9 +13,10 @@ MemoryBench runs published memory benchmarks against their **authors' own datase
 | **BEAM** (`100K`, `500K`, `1M`, `10M`) | `memorybench run -b beam --preset beam100k` | 400 / 700 / 700 / 200 questions across 10 abilities | Upstream Python (`mohammadtavakoli78/BEAM`) |
 | **LongMemEval-S** | `memorybench run -b longmemeval --preset published` | 500 questions | Upstream Python (`xiaowu0162/LongMemEval`) |
 | **LongMemEval-V2** | `memorybench longmemeval-v2 --domain web --tier small` | Web & enterprise agent trajectories + image QA | Upstream Python (`xiaowu0162/LongMemEval-V2`) |
-| **LoCoMo** | `memorybench run -b locomo --preset published` | 1,540 questions (categories 1–4) | Pinned Mem0 LLM judge (Apache-2.0) |
+| **LoCoMo (official F1)** | `memorybench run -b locomo --preset official-f1` | 1,986 questions (categories 1–5) | Authors’ token F1 and category 5 selection |
+| **LoCoMo (community)** | `memorybench run -b locomo --preset published` | 1,540 questions (categories 1–4) | Pinned Mem0 LLM judge (Apache-2.0) |
 | **ATM-Bench** | `memorybench run -b atmbench --preset published` | 1,013 questions (plus 31-question hard set) | Upstream Python (`ATM-Bench`) |
-| **DolphinBench** | `memorybench dolphinbench <stage>` | 600 tests across 10 personas | Upstream Python (`Mem0ai/dolphinbench`) |
+| **DolphinBench** | `memorybench dolphinbench <stage>` | 600 tests across three personas | Upstream Python (`Mem0ai/dolphinbench`) |
 
 Every benchmark lives in [`src/benchmarks/`](src/benchmarks/README.md), one folder each.
 
@@ -79,6 +80,18 @@ To match the original staging run, use `beam10m` with `OPENAI_API_KEY` set and `
 
 Runs checkpoint continuously under `data/protocol/runs/<run-id>/` (override with `--runs-dir`). Re-running with the same `-r <run-id>` resumes cleanly from the last completed step without re-ingesting or re-answering finished questions.
 
+### Choose a provider and export a run
+
+```bash
+memorybench run -b longmemeval -r baseline --provider lexical --limit 1
+memorybench export-envelope data/protocol/runs/baseline
+```
+
+The lexical baseline keeps documents on disk and still uses the configured reader and grader. The exporter verifies the ledger, checks the audit and writes `envelope/run.json` plus `envelope/cases/<id>.json`. Set `--output` to choose another directory. A partial run checks the pipeline and carries `verification.partial`. Use full verified runs for benchmark claims.
+
+For LongMemEval-V2, pass the driver’s output directory. For DolphinBench, pass the run directory containing `provenance.json` and `output/` after grading. These drivers record upstream artifacts when scoring completes. The verification scope distinguishes that record from a per-request HTTP ledger. An old run missing its original evidence cannot be certified by exporting it.
+
+
 ### Verify, audit, report, and compare
 
 Every finished protocol run can be checked offline with zero API calls:
@@ -92,7 +105,7 @@ memorybench compare data/protocol/runs/<run-a> data/protocol/runs/<run-b>
 
 ## Cloud Runner (Cloudflare Containers + R2)
 
-For multi-hour benchmarks (BEAM 1M / 10M, LongMemEval-S, LongMemEval-V2) without tying up a laptop, trigger **Actions → Run Cloud Benchmark** in GitHub Actions. Each run executes in its own isolated Cloudflare Container, syncs incremental checkpoints and chunked `ledger.jsonl` segments to R2 every 30 seconds, auto-resumes on container recycle, and runs `verify`, `audit`, and `report` on completion.
+For multi-hour benchmarks (BEAM 1M / 10M, LongMemEval-S, LongMemEval-V2) without tying up a laptop, deploy the [optional cloud template](cloud/README.md) in your own account, then trigger **Actions → Run Cloud Benchmark**. Each run executes in its own isolated Cloudflare Container, syncs incremental checkpoints and chunked `ledger.jsonl` segments to R2 every 30 seconds, auto-resumes on container recycle, and runs `verify`, `audit`, and `report` on completion.
 
 See [`cloud/README.md`](cloud/README.md) for deployment, monitoring, resuming, and security details.
 

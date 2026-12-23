@@ -614,6 +614,17 @@ def test_end_to_end_offline_on_a_slice_of_the_corpus(tmp_path):
     checker = AtmBench(bench_cfg, None)
     report = verify_run(run.dir, checker.aggregate, checker.row_extras)
     assert report["ok"], [c for c in report["checks"] if not c["ok"]]
+    from protocol.cli import main
+
+    assert main(["export-envelope", str(run.dir)]) == 0
+    exported = json.loads((run.dir / "envelope/run.json").read_text())
+    aggregate = json.loads((run.dir / "scores.json").read_text())["results"]
+    assert exported["scoreboard"]["primary_metric"] == aggregate["headline"]
+    assert exported["scoreboard"]["score"] == aggregate[aggregate["headline"]]
+    assert exported["scoreboard"]["passed"] is None
+    assert set(exported["bricks"]) == {"task_set", "memory_target", "agent_harness", "grader"}
+    assert sum(r["total"] for r in exported["scoreboard"]["categories"]) == exported["scoreboard"]["total"]
+
     ingested = [json.loads(r.content) for r in sm.requests if r.method == "POST" and r.url.path.endswith("/document")]
     assert all(set(b["metadata"]) == {"itemId", "itemType", "sessionDate", "sessionDateISO"} for b in ingested)
     assert [b["date"] for b in ingested] == sorted(b["date"] for b in ingested)

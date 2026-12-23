@@ -61,6 +61,8 @@ def main():
     p.add_argument("--reader-base-url", default=None, help="Override OpenAI-compatible reader base URL")
     p.add_argument("--reader-api-key-env", default=None, help="Env var name holding the reader API key")
     p.add_argument("--question-types", default=None, help="Comma-separated question_type filter (e.g. errors-gotchas,procedure)")
+    p.add_argument("--memory-url", help="Trusted Supermemory API origin for this run")
+    p.add_argument("--namespace-prefix", help="Unique per-run prefix for separate history namespaces")
     p.add_argument("--search-limit", type=int, default=10, help="Results per Supermemory search (default: 10)")
     p.add_argument("--include-related", action="store_true", help="Include Supermemory related memories in search")
     p.add_argument("--poll-interval", type=float, default=5.0, help="Seconds between Supermemory status polls (default: 5.0)")
@@ -103,6 +105,10 @@ def main():
         "include_related": args.include_related,
         "poll_interval_seconds": args.poll_interval,
     }
+    if args.memory_url:
+        memory_params["base_url"] = args.memory_url.rstrip("/")
+    if args.namespace_prefix:
+        memory_params["namespace_prefix"] = args.namespace_prefix
     scope = {"domain": args.domain, "tier": args.tier, "smoke": args.smoke,
              "question_types": args.question_types, "question_limit": args.limit,
              "data_revision": DATA_REV,
@@ -209,6 +215,11 @@ def main():
     metrics = recovery.metrics(rows, shared)
     recovery.save(args.output / "aggregated_metrics.json", metrics)
     recovery.save(args.output / "scores.json", {"results": metrics})
+    # The isolated upstream Python environment does not install our protocol dependencies.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from protocol.composite_ledger import V2_CODE, seal
+
+    seal(args.output, "longmemeval-v2", V2_CODE)
 
 
 if __name__ == "__main__":
