@@ -1,6 +1,7 @@
 """Offline checks of the documented public entry points."""
 
 import json
+import os
 import runpy
 import sys
 from types import SimpleNamespace
@@ -32,6 +33,20 @@ def test_passthrough_keeps_driver_flags(args, monkeypatch):
     assert commands[0][-(len(args) - 1):] == args[1:]
 
 
+@pytest.mark.parametrize("driver", ["longmemeval-v2", "dolphinbench"])
+@pytest.mark.skipif(os.name != "posix", reason="POSIX child signal status")
+@pytest.mark.parametrize("status,expected", [(9, 137), (15, 143), (0, 1)])
+def test_driver_exit_status_preserves_signal(tmp_path, driver, status, expected, monkeypatch):
+    monkeypatch.setattr(official, "SRC", tmp_path)
+    monkeypatch.setattr(official, "REPO", tmp_path)
+    monkeypatch.setattr(cli.shutil, "which", lambda _: None)
+    folder = tmp_path / "benchmarks" / driver
+    folder.mkdir(parents=True)
+    script = folder / ("run.py" if driver == "longmemeval-v2" else "mb_run.py")
+    script.write_text(f"import os\nos.kill(os.getpid(), {status})\nraise SystemExit(1)\n")
+    assert cli.main([driver, "ingest"]) == expected
+
+
 def test_v2_request_and_full_run_response_checks(tmp_path):
     runner = runpy.run_path(str(V2 / "run.py"))
     opts = runner["reader_options"]
@@ -50,7 +65,8 @@ def test_v2_request_and_full_run_response_checks(tmp_path):
         check(tmp_path, [{"id": "1"}, {"id": "2"}])
 
 
-def test_v2_timeout_reuses_document_id_and_returns_related(monkeypatch):
+@pytest.mark.parametrize("committed", [False, True, "queued"])
+def test_v2_timeout_reuses_document_id_and_returns_related(monkeypatch, committed):
     class Memory:
         def __init__(self, params):
             pass
@@ -60,14 +76,26 @@ def test_v2_timeout_reuses_document_id_and_returns_related(monkeypatch):
     monkeypatch.setenv("SUPERMEMORY_API_KEY", "offline")
     monkeypatch.setattr(module["time"], "sleep", lambda _: None)
     posts = []
+    documents = {}
+    waiting = ["queued", "processing"] if committed == "queued" else []
 
     def handle(req):
         if req.url.path.endswith("/search"):
             related = {"parents": [{"memory": "earlier"}], "children": [{"memory": "new"}]}
             return httpx.Response(200, json={"results": [{"memory": "new", "included": {"related": related}}]})
         if req.method == "GET":
-            return httpx.Response(200, json={"system": {"status": "done", "dreamingStatus": "done"}})
-        posts.append(json.loads(req.content)["id"])
+            item = documents.get(req.url.path.split("/")[-1])
+            if not item:
+                return httpx.Response(404)
+            if waiting:
+                return httpx.Response(200, json={**item, "content": None, "system": {"status": waiting.pop(0)}})
+            return httpx.Response(200, json={**item, "content": item["content"].strip(),
+                                             "system": {"status": "done", "dreamingStatus": "done"}})
+        payload = json.loads(req.content)
+        posts.append(payload["id"])
+        if committed or len(posts) > 1:
+            assert payload["id"] not in documents
+            documents[payload["id"]] = payload
         if len(posts) == 1:
             raise httpx.ReadTimeout("response lost")
         return httpx.Response(200, json={"id": posts[-1]})
@@ -76,8 +104,10 @@ def test_v2_timeout_reuses_document_id_and_returns_related(monkeypatch):
     backend.client.close()
     with httpx.Client(base_url="https://example.invalid", transport=httpx.MockTransport(handle)) as client:
         backend.client = client
-        backend.insert({"id": "traj", "states": [{"text": "a" * 33000}]})
-        assert len(posts) == 3 and posts[0] == posts[1] != posts[2]
+        backend.insert({"id": "traj", "states": [{"text": "a" * 31987 + " " * 10 + "b" * 1000}]})
+        assert posts == (["traj-0", "traj-32000"] if committed else ["traj-0", "traj-0", "traj-32000"])
+        assert len(documents) == 2 and backend.documents == 2
+        assert not waiting
         assert [e["value"] for e in backend.query("q")] == ["new", "earlier"]
         backend.include_related = False
         assert [e["value"] for e in backend.query("q")] == ["new"]

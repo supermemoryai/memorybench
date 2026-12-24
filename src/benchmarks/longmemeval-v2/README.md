@@ -8,9 +8,11 @@ Each chunk has a stable ID within its history. The reader receives linked memori
 
 ## Resume an interrupted run
 
+Before retrying a write with an uncertain outcome, the driver reads the document by its stable ID. It reuses an exact match, writes a missing document and stops on conflicting text, metadata or a failed read. Only a 404 counts as missing. The interaction ledger retains abandoned attempts and requires a successful retry of the same input for a complete audit.
+
 - In Cloud, run the same workflow with the same `run_id`, settings and `force=false`.
 - Locally, repeat the command with the same `--output` and add `--allow-existing`. Use a new directory to change the reader, judge, question selection or retrieval settings.
-- Keep `v2_state/` with the run. It records completed trajectories, retrieved prompts, nonempty answers and judgments. A retry skips each saved step. An interrupted trajectory can repeat uploads using the same document IDs.
+- Keep `v2_state/` with the run. It records completed trajectories, retrieved prompts, nonempty answers and judgments. A retry skips each saved step. For an interrupted Cloud upload the runner checks the same document ID, waits for queued content and verifies the original text and metadata. It only uploads missing documents. Mismatched evidence stops the run.
 - For an older run, recovery imports saved prompts and nonempty results from `prompt_rows.jsonl` and `per_question.jsonl`. An older run that stopped before saving any prompts has no record of the ingestion progress.
 
 ## Run on the Cloud Runner

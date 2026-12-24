@@ -8,6 +8,8 @@ from pathlib import Path
 from cloud_memory import CloudMemory
 from evaluation import harness
 
+from protocol.interactions import action
+
 
 def save(path, value):
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -69,15 +71,22 @@ def restore_legacy(output, state, ids, stacks):
 
 
 def open_history(path, params, history, trajectories):
-    if not path.exists():
-        save(path, {"namespace": "lme-v2-" + uuid.uuid4().hex, "ready": 0, "documents": 0})
+    restoring = path.exists()
+    if not restoring:
+        prefix = params.get("namespace_prefix")
+        ns = f"{prefix}_{path.stem.removeprefix('history-')}" if prefix else "lme-v2-" + uuid.uuid4().hex
+        save(path, {"namespace": ns, "ready": 0, "documents": 0})
     progress = read(path)
     if not 0 <= progress["ready"] <= len(history) or progress["documents"] < progress["ready"]:
         raise RuntimeError(f"Inconsistent history checkpoint {path.name}")
-    memory = CloudMemory({**params, "namespace": progress["namespace"]})
+    # A named namespace can outlive a checkpoint that predates creation of the history file.
+    memory = CloudMemory({**params, "namespace": progress["namespace"],
+                          "restoring": restoring or bool(params.get("namespace_prefix"))})
     memory.documents = progress["documents"]
     for tid in history[progress["ready"]:]:
-        memory.insert(trajectories[tid])
+        with action("ingest", tid, trajectories[tid]) as done:
+            memory.insert(trajectories[tid])
+            done(memory.documents)
         progress["ready"] += 1
         progress["documents"] = memory.documents
         save(path, progress)
@@ -115,11 +124,13 @@ def build_prompts(args, state, questions, stacks, params, shared):
         if memory is None or not shared:
             key = "shared" if shared else index
             memory = open_history(state / f"history-{key}.json", params, history, trajectories)
-        row = harness.build_prompt_row(
-            prepare(index, question), haystack_ids=history, memory=memory,
-            system_prompt=harness.get_system_prompt(args.domain),
-            memory_context_max_tokens=args.memory_context_max_tokens,
-        )
+        with action("retrieve", question["id"], history) as done:
+            row = harness.build_prompt_row(
+                prepare(index, question), haystack_ids=history, memory=memory,
+                system_prompt=harness.get_system_prompt(args.domain),
+                memory_context_max_tokens=args.memory_context_max_tokens,
+            )
+            done(row["prompt_messages"])
         save(path, row)
 
 
@@ -138,7 +149,9 @@ async def answer_missing(args, state, ids):
             # based on its content, grade or whether the model abstained.
             for attempt in range(2):
                 try:
-                    raw, usage = await harness.call_reader_model_async(client, args, prompt["messages"])
+                    with action("reader", ids[index], prompt["messages"]) as done:
+                        raw, usage = await harness.call_reader_model_async(client, args, prompt["messages"])
+                        done(raw)
                 except RuntimeError as exc:
                     if str(exc) != "Model returned empty text":
                         raise
@@ -176,7 +189,9 @@ def score(args, state, ids):
             if answer["question_id"] != qid or not answer["response_raw"].strip():
                 raise RuntimeError(f"Invalid saved answer for {qid}")
             row = {**prompt, **answer}
-            correct, _, _ = harness.score_prediction(row, config)
+            with action("grade", qid, [row["response_raw"], row["answer_gold"]]) as done:
+                correct, _, _ = harness.score_prediction(row, config)
+                done([row["response_raw"], correct])
             # Match the upstream per_question.jsonl schema, excluding raw image bytes.
             record = {k: v for k, v in row.items()
                       if k not in ("question_item", "query_invocation_id", "messages", "eval_name")}

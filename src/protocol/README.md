@@ -10,7 +10,7 @@
 | `pipeline.py` | Resumable runner with plan, ingest, await, freeze, answer, judge and score stages (with `freeze.json` barrier and `ingest_from` / `answers_from` reuse) |
 | `ledger.py` | Append-only SHA-256 hash-chained HTTP ledger (`ledger.jsonl`) with credential redaction |
 | `transport.py` | Recording HTTP client with bounded retries on transport errors and `408`/`425`/`429`/`5xx` |
-| `supermemory.py` | Supermemory v5 document store client (schema-checked payloads, readiness polling, declared `x-supermemory-reference-date` header) |
+| [`providers/`](providers/README.md) | MemoryProvider contract, lexical reference and Supermemory v5 document store client (schema-checked payloads, readiness polling, declared `x-supermemory-reference-date` header) |
 | `llm.py` | OpenAI-compatible (with OpenRouter → direct OpenAI fallback) and Anthropic reader/judge clients |
 | `official.py` | SHA-256-verified dataset & upstream script fetcher (`pins.toml`) |
 | `registry.py` | Adapter registry (`longmemeval_s`, `locomo`, `beam`, `atm_bench`) |

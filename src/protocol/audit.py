@@ -8,9 +8,9 @@ It reads only what a run recorded (its ledger and per-question traces) and tests
   1. Ingestion sent nothing but the documented fields, with the expected metadata keys, and no
      dataset label (evidence markers, answer-session ids, dialogue ids) in any document.
   2. Each search query is the question text, unchanged.
-  3. The reader prompt is one fixed text per namespace: after the retrieved context, the question
-     and the question date are taken out, every question's prompt is identical. So nothing
-     question-specific other than those three things can have been added.
+  3. The reader prompt is fixed per namespace after removing context, question and date.
+     For official LoCoMo, compare each prompt with the pinned question and its template,
+     including category 5 answer options.
   4. Outside the retrieved context, the reader prompt contains neither the reference answer nor
      the name of the question's type.
   5. The judge prompt is the official one: rebuilt here from the pinned upstream file and compared
@@ -28,8 +28,8 @@ import re
 import sys
 from pathlib import Path
 
-from . import official
-from .context import format_profile
+from . import artifacts, official
+from .context import recorded_context
 from .ledger import read_ledger
 
 INGEST_KEYS = {"id", "content", "date", "metadata", "supportingContext", "dreaming", "taskType"}
@@ -69,7 +69,8 @@ def audit(run: Path) -> list[tuple[str, bool, str]]:
     bench = manifest["benchmark"]
     cfg_b = manifest["config"].get("benchmark", {})
     checks: list[tuple[str, bool, str]] = []
-    traces = [json.loads(p.read_text()) for p in sorted((run / "questions").glob("*.json"))]
+    plan = json.loads((run / "plan.json").read_text())
+    traces = [t for q in plan["questions"] if (t := artifacts.trace(run, q["qid"]))]
 
     # 1. ingestion: this run's own ledger, and the ledger of the run whose store it reused (ingest_from)
     bad_keys = bad_meta = labelled = n_docs = 0
@@ -114,16 +115,11 @@ def audit(run: Path) -> list[tuple[str, bool, str]]:
         text = "\n\x00\n".join(m["content"] for m in messages if isinstance(m.get("content"), str))
         if isinstance(system, str):
             text = system + "\n\x00\n" + text
-        if t["context"] not in text:
+        context = recorded_context(t, manifest)
+        if context not in text:
             no_context += 1
             continue
-        outside = text.replace(t["context"], "{CONTEXT}")
-        if "profile" in t:
-            sections = manifest["config"].get("context", {}).get("profile_sections")
-            profile = format_profile(t["profile"]["response"], sections)
-            if profile:
-                heading = "Profile" if bench == "locomo" else "User profile"
-                outside = outside.replace(f"## {heading}\n{profile}\n\n{{CONTEXT}}", "{CONTEXT}", 1)
+        outside = text.replace(context, "{CONTEXT}")
         official_q = t["question"]
         skeleton = outside.replace(official_q, "{QUESTION}")
         if t.get("question_date"):
@@ -142,9 +138,24 @@ def audit(run: Path) -> list[tuple[str, bool, str]]:
         type_outside += bool(re.search(r"[-_ ]", qtype)) and qtype in rest
         skeletons.setdefault(t["unit"] if bench == "locomo" else "", set()).add(hashlib.sha256(skeleton.encode()).hexdigest())
     varying = {u: len(v) for u, v in skeletons.items() if len(v) != 1}
-    if bench == "locomo" and cfg_b.get("protocol") == "official_f1":
-        # The authors' own QA prompt has a second form for category 5 and embeds answer options there.
-        checks.append(("reader prompt: the authors' two official templates only", all(n <= 60 for n in varying.values()), str(varying)))
+    if bench == "locomo" and cfg_b.get("protocol", "official_f1") == "official_f1":
+        from benchmarks.locomo.adapter import LoCoMo
+
+        # The authors' category 5 prompt embeds per-question options. Counting distinct
+        # prompts cannot tell an allowed variation from a hint added to a single case.
+        adapter = LoCoMo(cfg_b, run)
+        questions = {q.qid: q for q in adapter.load()[1]}
+        different = 0
+        for t in asked:
+            question = questions.get(t["qid"])
+            request = t["answer"]["request"]
+            if question is None or request.get("system"):
+                different += 1
+                continue
+            expected = adapter.answer_request(question, recorded_context(t, manifest), None)
+            different += request["messages"] != expected["messages"]
+        checks.append(("reader prompt: the authors' two official templates only",
+                       different == 0 and no_context == 0, f"{different} differ, {no_context} without context"))
     else:
         checks.append(("reader prompt: identical for every question once context, question and date are removed",
                        not varying and no_context == 0, f"{varying} {no_context} without context"))

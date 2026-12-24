@@ -21,6 +21,14 @@ import pytest
 import regex
 from nltk.stem import PorterStemmer
 
+from benchmarks.locomo.adapter import (
+    CAT5_ORDER_SEED,
+    OFFICIAL_READER_PARAMS,
+    RECHECK_SNIPPET,
+    SUPPORTING_CONTEXT,
+    LoCoMo,
+    final_answer,
+)
 from protocol import official
 from protocol.fakes import FAKE_ENV, FakeLLM, FakeSupermemory, fake_config, fake_http
 from protocol.pipeline import Run
@@ -38,15 +46,6 @@ try:
         official.ensure(_source, _path, download=False)
 except official.PinError:
     pytest.skip("pinned LoCoMo files not fetched", allow_module_level=True)
-
-from benchmarks.locomo.adapter import (
-    CAT5_ORDER_SEED,
-    OFFICIAL_READER_PARAMS,
-    RECHECK_SNIPPET,
-    SUPPORTING_CONTEXT,
-    LoCoMo,
-    final_answer,
-)
 
 COUNTS = {"multi-hop": 282, "temporal": 321, "open-domain": 96, "single-hop": 841, "adversarial": 446}
 
@@ -508,6 +507,29 @@ def offline_run(tmp_path, run_id: str, benchmark_cfg: dict, responder, **subset)
     return run, sm, llm
 
 
+def test_official_prompt_variants_still_require_the_recorded_context(tmp_path):
+    from protocol.audit import audit
+
+    run, _, _ = offline_run(tmp_path, "locomo-context", {}, lambda _: "example", limit=1)
+    assert all(ok for _, ok, _ in audit(run.dir))
+    path = next((run.dir / "questions").glob("*.json"))
+    trace = json.loads(path.read_text())
+    trace["profile"] = {"response": {"profile": {"static": [{"memory": "Not in the prompt"}]}}}
+    path.write_text(json.dumps(trace))
+    assert any(not ok and "context" in detail for _, ok, detail in audit(run.dir))
+
+
+def test_official_audit_rejects_one_extra_hint_even_on_a_single_question(tmp_path):
+    from protocol.audit import audit
+
+    run, _, _ = offline_run(tmp_path, "locomo-hint", {}, lambda _: "example", limit=1)
+    path = next((run.dir / "questions").glob("*.json"))
+    trace = json.loads(path.read_text())
+    trace["answer"]["request"]["messages"][0]["content"] += "\nHint from outside the release."
+    path.write_text(json.dumps(trace))
+    assert any(not ok and "official templates" in name for name, ok, _ in audit(run.dir))
+
+
 def test_end_to_end_offline_official_f1_on_one_conversation(tmp_path, raw):
     def responder(body):
         prompt = body["messages"][-1]["content"]
@@ -521,6 +543,17 @@ def test_end_to_end_offline_official_f1_on_one_conversation(tmp_path, raw):
     assert len(sm.namespaces) == 1 and sum(len(v) for v in sm.namespaces.values()) == 19
     report = verify_run(run.dir, LoCoMo({}, None).aggregate)
     assert report["ok"], [c for c in report["checks"] if not c["ok"]]
+    from protocol.cli import main
+
+    assert main(["export-envelope", str(run.dir)]) == 0
+    exported = json.loads((run.dir / "envelope/run.json").read_text())
+    aggregate = json.loads((run.dir / "scores.json").read_text())["results"]
+    assert exported["scoreboard"]["primary_metric"] == aggregate["headline"]
+    assert exported["scoreboard"]["score"] == aggregate[aggregate["headline"]]
+    assert exported["scoreboard"]["passed"] is None
+    assert set(exported["bricks"]) == {"task_set", "memory_target", "agent_harness", "grader"}
+    assert sum(r["total"] for r in exported["scoreboard"]["categories"]) == exported["scoreboard"]["total"]
+    assert exported["bricks"]["task_set"]["config"]["protocol"] == "official_f1"
 
     # One reader call per question with the official settings, and no judge call at all.
     assert len(llm.requests) == 199
@@ -564,11 +597,22 @@ def test_end_to_end_offline_mem0_judge_on_a_subset(tmp_path):
         return "1. Nothing relevant.\nAnswer: it was in May 2023"
 
     cfg = {"protocol": "llm_judge_mem0", "judge_runs": 2}
-    run, sm, llm = offline_run(tmp_path, "locomo-j", cfg, responder, max_units=2, max_questions_per_unit=15)
+    run, _sm, llm = offline_run(tmp_path, "locomo-j", cfg, responder, max_units=2, max_questions_per_unit=15)
     plan = json.loads((run.dir / "plan.json").read_text())
     assert plan["n_questions"] == 30 and all(q["qtype"] != "adversarial" for q in plan["questions"])
     report = verify_run(run.dir, LoCoMo(cfg, None).aggregate)
     assert report["ok"], [c for c in report["checks"] if not c["ok"]]
+    from protocol.cli import main
+
+    assert main(["export-envelope", str(run.dir)]) == 0
+    exported = json.loads((run.dir / "envelope/run.json").read_text())
+    aggregate = json.loads((run.dir / "scores.json").read_text())["results"]
+    assert exported["scoreboard"]["primary_metric"] == aggregate["headline"]
+    assert exported["scoreboard"]["score"] == aggregate[aggregate["headline"]]
+    assert exported["scoreboard"]["passed"] is None
+    assert set(exported["bricks"]) == {"task_set", "memory_target", "agent_harness", "grader"}
+    assert sum(r["total"] for r in exported["scoreboard"]["categories"]) == exported["scoreboard"]["total"]
+    assert exported["bricks"]["task_set"]["config"]["protocol"] == "llm_judge_mem0"
 
     judge_bodies = [b for b in llm.requests if "Your task is to label an answer" in b["messages"][-1]["content"]]
     assert len(judge_bodies) == 60 and len(llm.requests) == 90

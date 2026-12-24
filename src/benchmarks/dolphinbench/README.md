@@ -134,6 +134,8 @@ memorybench dolphinbench status sm-instant-1                  # progress, cost, 
 memorybench dolphinbench retest sm-instant-1 path/to/other-recall.json --name sm-instant-1-b --confirm-paid-calls
 ```
 
+Use `--total-tests N` on `pilot` or `retest` to run at most N tests in total. Tests are chosen in rounds across the selected personas, after any window and per-persona `--tests` limits. This cap applies to evaluation. A pilot still ingests the requested messages per persona. A retest can narrow a saved slice and cannot expand it. Resume with the same slice or use a new name.
+
 `retest` ingests nothing and leaves the source run untouched. Its config may differ from the source run's only in `memory.recall` and `memory.reference_date`; anything else is refused, since what is in memory was decided by the source run's ingestion. It writes the difference to `retest.json` in the new run folder.
 
 Environment: `SUPERMEMORY_API_KEY` and the agent key named in the config (`api_key_env`). Grading uses DolphinBench's judge (`gpt-5.6-sol`, medium):
@@ -142,7 +144,11 @@ Environment: `SUPERMEMORY_API_KEY` and the agent key named in the config (`api_k
 - otherwise the same request goes to OpenAI with `OPENAI_API_KEY`;
 - or to an OpenAI-compatible router: `MB_JUDGE_BASE_URL` (for example `https://openrouter.ai/api/v1`), `MB_JUDGE_KEY_ENV` (the name of the variable holding that router's key) and `MB_JUDGE_MODEL_PREFIX` (for example `openai/`). The run records which route it used (`judge_transport`), and a router-graded run cannot be packaged for the leaderboard (see the reported run above).
 
-Runs live in `data/dolphinbench/runs/<name>/` (`run.yaml`, `provenance.json`, `output/`). Stages resume where they stopped. Completed interactions and grades are never repeated. An interaction interrupted mid-flight leaves a `.inflight` marker that DolphinBench won't resume past; `reconcile RUN` clears it (and deletes a partial ingestion capture) so the next resume reruns it.
+Runs live in `data/dolphinbench/runs/<name>/` (`run.yaml`, `provenance.json`, `output/`). Stages reuse completed interactions and grades. An interruption leaves a `.inflight` marker.
+
+For the default harness, set `MEMORYBENCH_RESUME_INTERRUPTED=1` from the first invocation to save the application state before each session. On restart the driver checks the original input and passes a saved reply through DolphinBench’s validator without calling the agent. A checkpoint can lag several remote writes. Before the next ingestion call, the driver verifies the saved prefix, waits for any later captures to finish processing and checks each against its dated input. It removes only verified captures beyond that prefix, newest first, then checks the remaining IDs before recall. A retried model call can incur another charge. A changed input, frozen capture, missing checkpoint or unexplained write stops recovery.
+
+For older runs and other adapters, inspect the interrupted item before using `reconcile RUN`. It clears an unfinished call for retry and preserves returned evidence. Resume the original stage with the same settings to validate a saved reply. This does not recreate any missing interaction ledger. Never discard a returned reply to force a second attempt.
 
 Use a new run name for every run. A run's namespaces are named after it, and ingestion does not check that they are empty, so a name used before (or a pilot and a run that share one) would add to the earlier run's documents.
 

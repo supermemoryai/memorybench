@@ -92,8 +92,8 @@ def _question_page(t: dict, ledger_note: str) -> str:
     if t.get("restarts"):
         parts.append(f"<div class='panel warn'>This question was restarted {e(t['restarts'])} time(s) after an interrupted process.</div>")
     search = t.get("search", {})
-    parts.append("<h2>1. Search request sent to Supermemory</h2>")
-    parts.append(f"<p class='muted'>POST /ns/{e(t['namespace'])}/search &middot; ledger record {e(search.get('ledger_seq', search.get('attempt_seqs')))}"
+    parts.append("<h2>1. Search request</h2>")
+    parts.append(f"<p class='muted'>Namespace {e(t['namespace'])} &middot; ledger record {e(search.get('ledger_seq', search.get('attempt_seqs')))}"
                  f" &middot; {e(search.get('latency_ms'))} ms</p><pre>{j(search.get('request'))}</pre>")
     if search.get("reference_date"):
         ref = search["reference_date"]
@@ -103,7 +103,7 @@ def _question_page(t: dict, ledger_note: str) -> str:
     if "error" in search:
         parts.append(f"<div class='panel warn'>Search failed after retries: {e(search['error'])}. Scored 0.</div>")
     results = ((search.get("response") or {}).get("results")) or []
-    parts.append(f"<h2>2. What Supermemory returned ({len(results)} results)</h2><div class='wrap'><table><tr><th>#</th><th>Kind</th>"
+    parts.append(f"<h2>2. Search results ({len(results)})</h2><div class='wrap'><table><tr><th>#</th><th>Kind</th>"
                  "<th class='num'>Similarity</th><th>Text</th></tr>")
     for i, r in enumerate(results, 1):
         kind = "memory" if isinstance(r.get("memory"), str) else "chunk"
@@ -163,8 +163,10 @@ def build_report(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None =
     head = scores["results"].get("headline")
     headline = scores["results"].get(head) if head else None
     mc = manifest["model_choices"]
+    provider = manifest.get("memory_provider", "supermemory")
+    api = manifest.get("memory_api") or manifest["supermemory_api"]
     b = [f"<h1>{e(manifest['benchmark'])} &middot; run {e(manifest['run_id'])}</h1>",
-         f"<p class='muted'>Supermemory Cloud ({e(manifest['supermemory_api']['base_url'])}), {e(manifest['supermemory_api']['surface'])}. "
+         f"<p class='muted'>{e(provider)} ({e(api['base_url'])}), {e(api['surface'])}. "
          f"Created {e(manifest['created_at'])}; scored {e(scores['scored_at'])}.</p>"]
     if manifest["is_subset"]:
         b.append("<div class='panel warn'><b>Partial run.</b> Only a subset of the benchmark was run; this is not a benchmark result.</div>")

@@ -19,21 +19,6 @@ import types
 import pytest
 from scipy.stats import kendalltau
 
-from protocol import official
-from protocol.fakes import FAKE_ENV, FakeLLM, FakeSupermemory, fake_config, fake_http
-from protocol.pipeline import Run
-from protocol.verify import verify_run
-
-CODE, CHATS = "beam_code", "beam_chats"
-try:
-    for _path in official.source_entry(CODE)["files"]:
-        official.ensure(CODE, _path, download=False)
-    for _path in official.source_entry(CHATS)["files"]:
-        if _path.startswith("chats/100K/"):
-            official.ensure(CHATS, _path, download=False)
-except official.PinError:
-    pytest.skip("pinned BEAM files not fetched", allow_module_level=True)
-
 from benchmarks.beam import adapter as beam_mod
 from benchmarks.beam.adapter import (
     ABILITIES,
@@ -48,6 +33,20 @@ from benchmarks.beam.adapter import (
     session_documents,
     sessions_of,
 )
+from protocol import official
+from protocol.fakes import FAKE_ENV, FakeLLM, FakeSupermemory, fake_config, fake_http
+from protocol.pipeline import Run
+from protocol.verify import verify_run
+
+CODE, CHATS = "beam_code", "beam_chats"
+try:
+    for _path in official.source_entry(CODE)["files"]:
+        official.ensure(CODE, _path, download=False)
+    for _path in official.source_entry(CHATS)["files"]:
+        if _path.startswith("chats/100K/"):
+            official.ensure(CHATS, _path, download=False)
+except official.PinError:
+    pytest.skip("pinned BEAM files not fetched", allow_module_level=True)
 
 EXPECTED = {  # tier: (questions, rubric nuggets, sessions in the official chat files)
     "100K": (400, 1051, 82),
@@ -635,6 +634,17 @@ def test_end_to_end_offline_on_one_real_conversation(tmp_path):
     assert sum(len(u["docs"]) for u in plan["units"]) == sum(len(v) for v in sm.namespaces.values()) == 3
     report = verify_run(run.dir, Beam({"tier": "100K"}, None).aggregate)
     assert report["ok"], [c for c in report["checks"] if not c["ok"]]
+    from protocol.cli import main
+
+    assert main(["export-envelope", str(run.dir)]) == 0
+    exported = json.loads((run.dir / "envelope/run.json").read_text())
+    aggregate = json.loads((run.dir / "scores.json").read_text())["results"]
+    assert exported["scoreboard"]["primary_metric"] == aggregate["headline"]
+    assert exported["scoreboard"]["score"] == aggregate[aggregate["headline"]]
+    assert exported["scoreboard"]["passed"] is None
+    assert set(exported["bricks"]) == {"task_set", "memory_target", "agent_harness", "grader"}
+    assert sum(r["total"] for r in exported["scoreboard"]["categories"]) == exported["scoreboard"]["total"]
+
 
     scores = json.loads((run.dir / "scores.json").read_text())
     assert scores["results"]["tier"] == "100K" and scores["results"]["complete_tier"] is False

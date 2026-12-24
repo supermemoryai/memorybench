@@ -57,7 +57,7 @@ export function shouldUsePythonProtocolRunner(req: RunRequest, repoRoot: string)
     req.benchmark || inferBenchmarkFromConfig(req.config, repoRoot)
   )
   if (!PYTHON_PROTOCOL_BENCHMARKS.has(benchmark)) return false
-  return !req.provider || req.provider === "supermemory"
+  return !req.provider || req.provider === "supermemory" || req.provider === "lexical"
 }
 
 export function resolvePythonConfigPath(req: RunRequest, repoRoot: string): string {
@@ -169,6 +169,7 @@ export function buildPythonRunCliArgs(
     runsDir,
   ]
   if (typeof req.limit === "number") args.push("--limit", String(req.limit))
+  if (req.provider === "lexical") args.push("--provider", req.provider)
   if (req.benchmarkConfig) args.push("--benchmark-config", JSON.stringify(req.benchmarkConfig))
   if (req.answeringModel) args.push("--answering-model", req.answeringModel)
   if (req.judge) args.push("--judge", req.judge)
@@ -352,10 +353,9 @@ export function createContainerApp(options: ContainerServerOptions = {}) {
     }
 
     try {
-      if (request.provider && request.provider !== "supermemory") {
-        throw new Error(
-          `Unsupported provider '${request.provider}'. Only 'supermemory' is currently supported.`
-        )
+      if (request.provider && request.provider !== "supermemory"
+          && (request.provider !== "lexical" || isLongMemEvalV2Request(request, repoRoot))) {
+        throw new Error("Select a memory provider installed for this benchmark")
       }
 
       if (!request.force) {

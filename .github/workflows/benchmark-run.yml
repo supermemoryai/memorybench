@@ -29,6 +29,7 @@ on:
         default: supermemory
         options:
           - supermemory
+          - lexical
       preset:
         description: Published preset or config name (e.g. published, beam100k, beam500k, beam1m, beam10m, smoke)
         type: string

@@ -14,6 +14,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+from . import artifacts, registry, replay
 from .ledger import canonical, sha256_text, verify_chain
 from .llm import extract_text
 from .pipeline import safe_name, trace_to_row
@@ -80,18 +81,26 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
     manifest = _read(run_dir / "manifest.json")
     plan = _read(run_dir / "plan.json")
     # A run may ask its questions against a store that another run ingested and froze.
+    for field, key in (("store", "ingest_from"), ("answers", "answers_from")):
+        ref = (manifest.get(field) or {}).get(key)
+        if ref is not None and (not ref or ref in {".", ".."} or Path(ref).name != ref):
+            raise ValueError("invalid reference to a previous run")
     reused = (manifest.get("store") or {}).get("ingest_from")
     store_dir = run_dir.parent / reused if reused else run_dir
     freeze = _read(store_dir / "freeze.json") if (store_dir / "freeze.json").exists() else None
     # A run may also re-judge answers that another run recorded.
     adopted = (manifest.get("answers") or {}).get("answers_from")
     answers_dir = run_dir.parent / adopted if adopted else run_dir
-    scores = _read(run_dir / "scores.json") if (run_dir / "scores.json").exists() else None
+    scores = artifacts.scores(run_dir)
 
     cfg = manifest["config"]
     check("configuration matches the manifest hash", sha256_text(canonical(cfg)) == manifest["config_sha256"])
     check("plan matches the manifest hash", sha256_text(canonical(plan)) == manifest["plan_sha256"])
     check("run has final scores", scores is not None)
+    check("unique, complete plan", len({q["qid"] for q in plan["questions"]}) == len(plan["questions"]) == plan["n_questions"]
+          and len({u["namespace"] for u in plan["units"]}) == len(plan["units"]) == plan["n_units"])
+    check("scope and identity match configuration", bool(cfg["run"].get("subset")) == manifest["is_subset"]
+          and cfg["run"]["benchmark"] == manifest["benchmark"] == plan["benchmark"] and cfg["run"]["id"] == manifest["run_id"])
     anchors = {anchor for anchor in ((freeze or {}).get("ledger_seq"), (scores or {}).get("ledger", {}).get("records"))
                if anchor is not None}
     if reused:
@@ -104,26 +113,33 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
         check("the reused store is the one recorded when this run was planned",
               freeze is not None and manifest["store"]["ledger_head"] == freeze["ledger_head"])
     secrets = 0
+    provider = cfg["run"].get("memory_provider", "supermemory")
+    wrong_provider: list[int] = []
+    check("memory provider matches the configuration", manifest.get("memory_provider", "supermemory") == provider)
     bad_headers: list[int] = []
     bad_routes: list[int] = []
     early: list[int] = []
     late_ingest: list[int] = []
     answer_calls: dict[str, int] = {}
     search_calls: dict[str, int] = {}
-    base = manifest["supermemory_api"]["base_url"].rstrip("/")
+    api = manifest.get("memory_api") or manifest["supermemory_api"]
+    base = api["base_url"].rstrip("/")
     # A run may declare undocumented search headers in its manifest (listed there as a deviation).
-    declared = {h.lower() for h in manifest["supermemory_api"].get("undocumented_search_headers") or []}
+    declared = {h.lower() for h in api.get("undocumented_search_headers") or []}
 
     def inspect_call(rec):
         nonlocal secrets
         if SECRET_RE.search(json.dumps(rec["request"]["headers"])):
             secrets += 1
+        memory_call = rec["purpose"].startswith("ingest.") or rec["purpose"] in {"search", "profile"}
+        if memory_call and (rec["kind"] != provider or not rec["request"]["url"].startswith(base + "/")):
+            wrong_provider.append(rec["seq"])
         if rec["kind"] == "supermemory":
             allowed = ALLOWED_SM_HEADERS | (declared if rec["purpose"] == "search" else set())
             if {h.lower() for h in rec["request"]["headers"]} - allowed:
                 bad_headers.append(rec["seq"])
             path = rec["request"]["url"][len(base):]
-            if not any(rec["request"]["method"] == m and re.fullmatch(p, path) for m, p in ALLOWED_SM_ROUTES):
+            if not rec["request"]["url"].startswith(base + "/") or not any(rec["request"]["method"] == m and re.fullmatch(p, path) for m, p in ALLOWED_SM_ROUTES):
                 bad_routes.append(rec["seq"])
         if adopted and rec["purpose"] in ("search", "profile", "answer"):
             reasked.append(rec["seq"])  # a re-judging run must not search or answer anything
@@ -154,10 +170,12 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
             at = book.get(seq, {}).get("hash") if seq else "0" * 64
             check(f"ledger state recorded at {name} matches the ledger", at == head, f"seq {seq}")
     check("no credentials appear in the ledger", secrets == 0, f"{secrets} record(s)")
-    check("Supermemory requests carry only Authorization and Content-Type headers"
-          + (f", plus the declared {', '.join(sorted(declared))} on search" if declared else ""),
-          not bad_headers, str(bad_headers[:5]))
-    check("Supermemory requests use only documented public v5 routes", not bad_routes, str(bad_routes[:5]))
+    check("memory calls use the configured provider and base URL", not wrong_provider, str(wrong_provider[:5]))
+    if provider == "supermemory":
+        check("Supermemory requests carry only Authorization and Content-Type headers"
+              + (f", plus the declared {', '.join(sorted(declared))} on search" if declared else ""),
+              not bad_headers, str(bad_headers[:5]))
+        check("Supermemory requests use only documented public v5 routes", not bad_routes, str(bad_routes[:5]))
     check("the store was frozen before any question was asked", freeze is not None and not early, str(early[:5]))
     check("nothing was ingested after the freeze", freeze is not None and not late_ingest, str(late_ingest[:5]))
 
@@ -211,16 +229,25 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
     protocol = manifest["provenance"].get("official_protocol", {})
     primary = cfg.get("benchmark", {}).get("judge_model_override") or protocol.get("judge_model")
     judge_models = {requested_model("judge", m) for m in (primary, protocol.get("judge_fallback_model")) if m}
+    adapter = getattr(aggregate, "__self__", None)
+    questions = None
+    if adapter is not None and manifest["benchmark"] in registry.REGISTRY:
+        try:
+            questions = replay.plan_inputs(adapter, manifest, plan)
+            check("task inputs and provenance match the pinned release", True)
+        except (KeyError, ValueError, TypeError) as exc:
+            check("task inputs and provenance match the pinned release", False, str(exc))
     rows: list[dict] = []
     problems: list[str] = []
     multi_answer = [q for q, n in answer_calls.items() if n > 1]
     multi_search = [q for q, n in search_calls.items() if n > 1]
     for pq in plan["questions"]:
-        path = run_dir / "questions" / (safe_name(pq["qid"]) + ".json")
-        if not path.exists():
+        t = artifacts.trace(run_dir, pq["qid"])
+        if not t:
             problems.append(f"{pq['qid']}: no trace")
             continue
-        t = _read(path)
+        if any(t.get(field) != pq[field] for field in ("qid", "qtype", "unit")):
+            problems.append(f"{pq['qid']}: trace identity does not match the plan")
         if t.get("status") != "judged":
             problems.append(f"{pq['qid']}: status {t.get('status')}")
             continue
@@ -263,6 +290,11 @@ def verify_run(run_dir: Path, aggregate: Callable[[list[dict]], dict] | None = N
                 problems.append(f"{pq['qid']}: judge trace does not match ledger")
             elif judge_models and c["request"].get("model") not in judge_models:
                 problems.append(f"{pq['qid']}: judge model differs from the manifest")
+        if questions is not None:
+            try:
+                replay.check_trace(adapter, cfg, questions[pq["qid"]], t, ledger)
+            except (KeyError, ValueError, TypeError, RuntimeError) as exc:
+                problems.append(f"{pq['qid']}: {exc}")
         rows.append(trace_to_row(t, row_extras))
     check("every planned question has a judged trace consistent with the ledger", not problems,
           "; ".join(problems[:5]) + (f" (+{len(problems) - 5} more)" if len(problems) > 5 else ""))

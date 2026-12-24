@@ -69,6 +69,29 @@ jobs:
         working-directory: cloud
         run: bun test
 
+  dolphin-recovery:
+    name: Check recovery with the pinned DolphinBench runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch the release code and exercise interrupted sessions
+        run: |
+          export PYTHONPATH="$PWD/src:$PWD/src/benchmarks/dolphinbench:$RUNNER_TEMP/dolphin"
+          pin=$(python -c 'from protocol.composite_ledger import DOLPHIN_CODE; print(DOLPHIN_CODE)')
+          git init -q "$RUNNER_TEMP/dolphin"
+          git -C "$RUNNER_TEMP/dolphin" sparse-checkout set examples graders harness
+          git -C "$RUNNER_TEMP/dolphin" remote add origin https://github.com/mem0ai/dolphinbench.git
+          git -C "$RUNNER_TEMP/dolphin" fetch --filter=blob:none --depth=1 origin "$pin"
+          git -C "$RUNNER_TEMP/dolphin" checkout --detach "$pin"
+          python -m pip install -r "$RUNNER_TEMP/dolphin/requirements.txt" pytest httpx
+          python -m pytest -q tests/dolphin_recovery.py
+
   docker:
     name: Build and Smoke-Test Container Image
     runs-on: ubuntu-24.04

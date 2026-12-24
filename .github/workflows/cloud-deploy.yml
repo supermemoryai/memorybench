@@ -1,15 +1,7 @@
 name: Cloud Runner Deploy
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - pyproject.toml
-      - src/**
-      - cloud/**
-      - Dockerfile
-      - .dockerignore
-      - .github/workflows/cloud-deploy.yml
+  # Optional self-hosted template. Deploy only on explicit request.
   workflow_dispatch:
     inputs:
       stage:

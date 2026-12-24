@@ -37,14 +37,14 @@ def response_error(kind: str, purpose: str, body: Any) -> str | None:
         return "provider returned an error object"
     if purpose == "search" and (not isinstance(body, dict) or not isinstance(body.get("results"), list)):
         return "missing search results"
-    if kind != "llm":
+    if kind not in {"llm", "tool-agent"}:
         return None
     if not isinstance(body, dict) or body.get("status") in ("failed", "cancelled"):
         return "invalid model response"
-    if isinstance(body.get("output"), list):
+    if kind == "llm" and isinstance(body.get("output"), list):
         # The official ATM judge handles Responses API refusals and empty replies itself.
         return None
-    if isinstance(body.get("content"), list):  # Anthropic Messages
+    if kind == "llm" and isinstance(body.get("content"), list):  # Anthropic Messages
         if body.get("stop_reason") == "refusal":
             return None
         if not any(isinstance(block, dict) and block.get("type") == "text"
@@ -60,6 +60,23 @@ def response_error(kind: str, purpose: str, body: Any) -> str | None:
     message = choice.get("message")
     if not isinstance(message, dict) or message.get("error"):
         return "missing or failed model message"
+    if kind == "tool-agent":
+        calls = message.get("tool_calls")
+        if calls is not None and not isinstance(calls, list):
+            return "invalid tool calls"
+        if calls:
+            for call in calls:
+                if not isinstance(call, dict) or not isinstance(call.get("id"), str) or not call["id"]:
+                    return "missing tool call id"
+                fn = call.get("function")
+                if (not isinstance(fn, dict) or not isinstance(fn.get("name"), str) or not fn["name"]
+                        or not isinstance(fn.get("arguments"), str)):
+                    return "invalid tool function"
+            return None
+        if choice.get("finish_reason") == "tool_calls":
+            return "missing tool calls"
+        if message.get("refusal") and not isinstance(message["refusal"], str):
+            return "invalid refusal"
     if not message.get("refusal") and not (isinstance(message.get("content"), str) and message["content"].strip()):
         return "empty model message"
     return None
