@@ -41,6 +41,9 @@ def resolved_bricks(cfg: dict, source: dict, *, judge: dict | None = None) -> di
     reader.update(prompt=source.get("free_choices", {}).get("reader_prompt_sha256"),
                   context=cfg.get("context", {}), recall=cfg.get("recall", {}))
     protocol = source.get("protocol", "official")
+    if name == "locomo":
+        # The protocol also determines the question set. Keep it when the grader is replaced.
+        task["protocol"] = source["protocol"]
     grader = {"protocol": protocol, **(judge if judge is not None else judge_settings(cfg))}
     pinned = source["official_evaluation"]
     if isinstance(pinned, list):

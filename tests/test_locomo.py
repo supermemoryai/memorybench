@@ -553,7 +553,7 @@ def test_end_to_end_offline_official_f1_on_one_conversation(tmp_path, raw):
     assert exported["scoreboard"]["passed"] is None
     assert set(exported["bricks"]) == {"task_set", "memory_target", "agent_harness", "grader"}
     assert sum(r["total"] for r in exported["scoreboard"]["categories"]) == exported["scoreboard"]["total"]
-
+    assert exported["bricks"]["task_set"]["config"]["protocol"] == "official_f1"
 
     # One reader call per question with the official settings, and no judge call at all.
     assert len(llm.requests) == 199
@@ -612,7 +612,7 @@ def test_end_to_end_offline_mem0_judge_on_a_subset(tmp_path):
     assert exported["scoreboard"]["passed"] is None
     assert set(exported["bricks"]) == {"task_set", "memory_target", "agent_harness", "grader"}
     assert sum(r["total"] for r in exported["scoreboard"]["categories"]) == exported["scoreboard"]["total"]
-
+    assert exported["bricks"]["task_set"]["config"]["protocol"] == "llm_judge_mem0"
 
     judge_bodies = [b for b in llm.requests if "Your task is to label an answer" in b["messages"][-1]["content"]]
     assert len(judge_bodies) == 60 and len(llm.requests) == 90
