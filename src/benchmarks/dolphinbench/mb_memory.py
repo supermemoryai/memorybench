@@ -15,6 +15,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
+PROFILE_SETUP_CONTENT = "Namespace setup placeholder. Contains no information about anyone."
+
 # Public list prices (supermemory.ai/pricing, 2026-10-11)
 SUPERMEMORY_PRICES = {
     "memory_per_1k_tokens": 0.005,
@@ -162,7 +164,7 @@ class Supermemory:
             return
         setup = f"{self.namespace}-setup"
         self._call("POST", self._ns("/document"), lambda: self._client.add(
-            self._namespace, id=setup, content="Namespace setup placeholder. Contains no information about anyone.",
+            self._namespace, id=setup, content=PROFILE_SETUP_CONTENT,
             **self._document_settings()), write=True)
         self._call("PUT", self._ns("/profile/buckets"), lambda: self._client.profiles.set_buckets(
             self._namespace, buckets=buckets), write=True)

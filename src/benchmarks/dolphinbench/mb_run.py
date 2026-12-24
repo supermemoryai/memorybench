@@ -120,6 +120,7 @@ def _restore_state(runner, persona, item, source, snapshot, state):
 def _reconcile_history(controller, persona, item):
     """The durable snapshot may predate several captures, including the first in-flight marker."""
     from mb_harness import PERSONA_NAMES
+    from mb_memory import PROFILE_SETUP_CONTENT
 
     key = f"ingestion/{persona}/{item}"
     adapter = controller.adapter
@@ -138,6 +139,20 @@ def _reconcile_history(controller, persona, item):
     docs = [f"{persona}-{uid}" for uid in ids]
     memory = adapter._memory(persona, writable=True, phase="ingestion")
     stored = set(memory.document_ids())
+    # Profile buckets require a temporary document before the first capture. Only
+    # roll back an interrupted setup, so the normal configuration step can retry.
+    if start == 0 and stored and (adapter.memory_config.get("settings") or {}).get("profileBuckets"):
+        setup = f"{memory.namespace}-setup"
+        if stored == {setup} and not (adapter.state / f"configured-{persona}").exists():
+            memory.wait_until_processed([setup])
+            saved = memory.read_document(setup, length=len(PROFILE_SETUP_CONTENT) + 1)
+            if (saved.get("id") != setup or saved.get("content") != PROFILE_SETUP_CONTENT
+                    or saved.get("nextOffset") is not None):
+                raise ValueError(f"Mismatched setup document for {key}")
+            memory.delete_document(setup)
+            if memory.document_ids():
+                raise ValueError(f"Could not restore empty namespace for {key}")
+            return
     if len(stored) < start or set(docs[:len(stored)]) != stored:
         raise ValueError(f"Unverified document history for {key}")
     suffix = docs[start:len(stored)]

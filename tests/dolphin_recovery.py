@@ -3,6 +3,7 @@
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from harness.adapter import InteractionRecord
 
 import mb_harness
 from benchmarks.dolphinbench import mb_run
+from mb_memory import Supermemory
 from protocol.interactions import audit
 
 
@@ -130,6 +132,105 @@ def test_remote_writes_can_run_ahead_of_the_restored_manifest(tmp_path, cut):
     execute(restored, "ingestion", adapter, third)
     assert len(adapter.stored) == 3
     assert audit(restored, "dolphinbench", [])["ok"]
+
+
+def test_bucket_setup_can_resume_after_add_before_the_bucket_request(tmp_path):
+    live, restored = tmp_path / "live", tmp_path / "restored"
+    documents = {}
+    buckets = {}
+
+    class BucketAdapter(Adapter):
+        def __init__(self, directory):
+            super().__init__()
+            self.state = directory / "output/memorybench"
+            self.memory_config = {"settings": {"profileBuckets": {"work": "Project notes"}}}
+            self.namespace = "eval-test-morgan"
+            client = SimpleNamespace(
+                add=self.add,
+                profiles=SimpleNamespace(set_buckets=lambda ns, **body: buckets.update(body),
+                                         get_buckets=lambda ns: buckets),
+            )
+            self.setup = SimpleNamespace(
+                namespace=self.namespace, settings=self.memory_config["settings"], _namespace=self.namespace,
+                _client=client, _ns=str, _document_settings=dict, _call=lambda method, path, send, **kw: send(),
+                wait_until_processed=lambda ids, **kw: self.wait_until_processed(ids), delete_document=self.delete_document,
+            )
+
+        def add(self, namespace, id, content):
+            assert id not in documents
+            documents[id] = content
+            if not restored.exists():
+                shutil.copytree(live, restored)
+                raise ConnectionError("interrupted after setup write")
+
+        def document_ids(self):
+            return list(documents) + super().document_ids()
+
+        def read_document(self, doc_id, length):
+            return {"id": doc_id, "content": documents[doc_id][:length]}
+
+        def delete_document(self, doc_id):
+            del documents[doc_id]
+
+        def run_interaction(self, request):
+            self._configure(request.persona, self)
+            return super().run_interaction(request)
+
+        def _namespace(self, persona):
+            return self.namespace
+
+        def configure(self):
+            Supermemory.configure(self.setup)
+
+    with pytest.raises(ConnectionError, match="interrupted after setup write"):
+        execute(live, "ingestion", BucketAdapter(live))
+    assert list(documents) == ["eval-test-morgan-setup"] and not buckets
+    adapter = BucketAdapter(restored)
+    execute(restored, "ingestion", adapter)
+    assert buckets == {"buckets": {"work": "Project notes"}} and not documents
+    assert (adapter.state / "configured-morgan").read_text() == adapter.namespace
+    assert adapter.calls == 1 and adapter.stored == {"morgan-000001"}
+    assert audit(restored, "dolphinbench", [])["ok"]
+
+
+@pytest.mark.parametrize("condition", ["interrupted", "disabled", "configured", "other", "trailing", "mixed", "later"])
+def test_interrupted_bucket_setup_only_removes_the_exact_first_placeholder(tmp_path, condition):
+    adapter = Adapter()
+    adapter.state = tmp_path / "output/memorybench"
+    adapter.namespace = "eval-test-morgan"
+    setup = f"{adapter.namespace}-setup"
+    adapter.memory_config["settings"] = {"profileBuckets": {"work": "Project notes"}}
+    content = "Namespace setup placeholder. Contains no information about anyone."
+    adapter.read_document = lambda doc_id, length=8000: {
+        "id": doc_id, "content": content[:length], "nextOffset": length if len(content) > length else None,
+    }
+    if condition == "later":
+        execute(tmp_path, "ingestion", adapter)
+    elif condition == "mixed":
+        adapter.stored.add("morgan-000001")
+    elif condition == "other":
+        content = "An unrelated document"
+    elif condition == "trailing":
+        content += " extra data"
+    elif condition == "configured":
+        adapter.state.mkdir(parents=True)
+        (adapter.state / "configured-morgan").write_text(adapter.namespace)
+    elif condition == "disabled":
+        adapter.memory_config.clear()
+    adapter.stored.add(setup)
+    if condition == "interrupted":
+        execute(tmp_path, "ingestion", adapter)
+        execute(tmp_path, "ingestion", adapter)
+        assert adapter.waited == adapter.deleted == [setup]
+        assert adapter.seen == [set()] and adapter.stored == {"morgan-000001"}
+        assert audit(tmp_path, "dolphinbench", [])["ok"]
+    else:
+        initial = set(adapter.stored)
+        spec = RELEASE["morgan"]["sessions"][int(condition == "later")]
+        with pytest.raises(ValueError, match="ingestion/morgan/00000"):
+            execute(tmp_path, "ingestion", adapter, spec)
+        assert adapter.deleted == [] and adapter.stored == initial
+        assert adapter.calls == int(condition == "later")
 
 
 @pytest.mark.parametrize("unsafe", ["mismatched", "unknown", "missing", "missing-saved", "frozen"])
