@@ -26,6 +26,7 @@ MB_JUDGE_BASE_URL, MB_JUDGE_KEY_ENV and MB_JUDGE_MODEL_PREFIX (see mb_judge.py).
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import shutil
@@ -38,6 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from itertools import zip_longest
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 MB_ROOT = HERE.parents[2]  # the repository: this file is src/benchmarks/dolphinbench/mb_run.py
@@ -102,20 +104,87 @@ def official(stage, run_yaml, paid=False):
     return run_stage(runner_module(), stage, run_yaml, paid)
 
 
+def _restore_reply(runner, execute, controller, phase, persona, spec, path):
+    """Run the release's original validators on a durable reply without calling the agent again."""
+    from harness.adapter import InteractionRecord
+
+    reply = InteractionRecord(**runner.load_json(path.with_suffix(".returned").read_bytes()))
+    workspace = controller.directory / "apps" / persona / ("ingestion" if phase == "ingestion" else path.stem)
+    replay = copy.copy(controller)
+    replay.adapter = SimpleNamespace(run_interaction=lambda _: reply)
+    replay._apps = lambda *_: {"env": {"DOLPHINBENCH_LOG_PATH": str(workspace / "calls.jsonl")}}
+    with tempfile.TemporaryDirectory(dir=controller.directory, prefix=".replay-") as scratch:
+        replay.directory = Path(scratch)
+        value = execute(replay, phase, persona, spec)
+    if path.exists():
+        if runner.load_json(path.read_bytes()) != value:
+            raise ValueError(f"Saved result differs from returned evidence for {phase}/{persona}/{path.stem}")
+    else:
+        runner.save(path, value)
+    path.with_suffix(".inflight").unlink(missing_ok=True)
+    return value
+
+
+def _reset_capture(runner, controller, persona, item, source, snapshot, state):
+    """Rewind only the active ingestion session, never a frozen persona or another conversation."""
+    key = f"ingestion/{persona}/{item}"
+    if (controller.directory / "checkpoints" / f"{persona}.json").exists() or not snapshot.exists():
+        raise ValueError(f"No safe application checkpoint for {key}")
+    before = runner.load_json(snapshot.read_bytes())
+    if before.get("source") != source or before.get("item") != item or "state" not in before:
+        raise ValueError(f"Mismatched application checkpoint for {key}")
+    if controller.adapter.provider == "supermemory":
+        memory = controller.adapter._memory(persona, writable=True, phase="ingestion")
+        doc = f"{persona}-{item}"
+        if doc in memory.document_ids():
+            memory.delete_document(doc)
+            if doc in memory.document_ids():
+                raise ValueError(f"Partial capture still present for {key}")
+    elif controller.adapter.provider != "none":
+        raise ValueError(f"Provider needs manual reconciliation for {key}")
+    if before["state"] is None:
+        state.unlink(missing_ok=True)
+    else:
+        runner.save(state, before["state"])
+
+
 @contextmanager
-def observe_runner(runner, directory):
-    """Record the official calls without changing prompts, results or resume decisions."""
+def observe_runner(runner, directory, *, resume=False):
+    """Observe official calls. Managed restarts can reconcile a matched, interrupted interaction."""
     sys.path.insert(0, str(HERE.parents[1]))
     import mb_harness
-    from protocol.interactions import action, recording
+    from protocol.interactions import action, digest, recording
     execute, grade = runner.Runner._execute, runner.Runner._grade
     conversation = mb_harness.run_conversation
 
     def interaction(self, phase, persona, spec):
         item = str(spec["id"]).zfill(6 if phase == "ingestion" else 3)
-        if self._path(phase, persona, item).exists():
+        path = self._path(phase, persona, item)
+        key = f"{persona}/{item}"
+        managed = resume and isinstance(self.adapter, mb_harness.MemorybenchHarness)
+        retry = managed and (phase, key, digest(spec)) in interrupted
+        if path.exists() and not retry:
             return execute(self, phase, persona, spec)
-        with action(phase, f"{persona}/{item}", spec) as done:
+        with action(phase, key, spec) as done:
+            if not managed:
+                return done(execute(self, phase, persona, spec))
+            marker = path.with_suffix(".inflight")
+            snapshot = self.directory / "recovery" / f"{persona}.json"
+            state = self.directory / "apps" / persona / "ingestion/state.json"
+            source = runner.digest(spec)
+            if marker.exists() or path.exists() or path.with_suffix(".returned").exists():
+                if not retry or (marker.exists() and runner.load_json(marker.read_bytes()) != {"source_sha256": source}):
+                    raise ValueError(f"Unmatched interruption for {phase}/{key}")
+                if path.with_suffix(".returned").exists():
+                    return done(_restore_reply(runner, execute, self, phase, persona, spec, path))
+                if path.exists():
+                    raise ValueError(f"Missing returned evidence for {phase}/{key}")
+                if phase == "ingestion":
+                    _reset_capture(runner, self, persona, item, source, snapshot, state)
+                marker.unlink()
+            if phase == "ingestion":
+                runner.save(snapshot, {"source": source, "item": item,
+                                       "state": runner.load_json(state.read_bytes()) if state.exists() else None})
             return done(execute(self, phase, persona, spec))
 
     def verdict(self, spec, evidence):
@@ -129,7 +198,7 @@ def observe_runner(runner, directory):
                 return done(await execute_tool(name, arguments))
         return await conversation(model, system_messages, user_message, tools, invoke, max_turns, fill)
 
-    with recording(directory, "dolphinbench"):
+    with recording(directory, "dolphinbench") as interrupted:
         try:
             runner.Runner._execute, runner.Runner._grade = interaction, verdict
             mb_harness.run_conversation = observed
@@ -143,7 +212,7 @@ def run_stage(runner, stage, run_yaml, paid):
     command = [stage, "--config", str(run_yaml), *paid_flag(paid)]
     if stage not in {"ingest", "evaluate"}:
         return runner.main(command)
-    with observe_runner(runner, run_yaml.parent):
+    with observe_runner(runner, run_yaml.parent, resume=os.environ.get("MEMORYBENCH_RESUME_INTERRUPTED") == "1"):
         return runner.main(command)
 
 
@@ -473,6 +542,9 @@ def reconcile(args):
     harness = load_harness(directory / "run.yaml", output)
     for marker in markers:
         phase, persona, item = marker.parent.parent.name, marker.parent.name, marker.stem
+        if marker.with_suffix(".json").exists() or marker.with_suffix(".returned").exists():
+            print(f"{phase}/{persona}/{item}: kept returned evidence for validation on resume")
+            continue
         note = ""
         if hasattr(harness, "reconcile"):
             done = harness.reconcile(phase, persona, item)
@@ -480,8 +552,7 @@ def reconcile(args):
         elif (phase == "ingestion" and harness.provider == "supermemory"
               and harness._memory(persona, writable=True, phase="ingestion").delete_document(f"{persona}-{item}")):
             note = " (deleted its partial capture)"
-        for suffix in (".inflight", ".returned"):
-            marker.with_suffix(suffix).unlink(missing_ok=True)
+        marker.unlink()
         print(f"{phase}/{persona}/{item}: cleared, reruns on resume{note}")
 
 

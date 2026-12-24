@@ -9,6 +9,7 @@ import pytest
 from protocol.fakes import FAKE_ENV, FakeSupermemory
 from protocol.ledger import Ledger, read_ledger, verify_chain
 from protocol.pipeline import StageError
+from protocol.transport import response_error
 from protocol.verify import verify_run
 
 from .conftest import ToyBenchmark
@@ -419,6 +420,49 @@ def test_html_report_is_built_from_the_run_directory(toy):
 
 def _with_reference_date(c):
     c["supermemory"].update(reference_date="question", reference_date_rationale="histories are dated 2023")
+
+
+@pytest.mark.parametrize("enable", [True, False])
+def test_frozen_store_allows_only_search_date_changes(toy, enable):
+    first, sm, llm = toy(run_id="base", cfg_edit=None if enable else _with_reference_date)
+    first.run()
+    offset = len(sm.requests)
+
+    def replay(config):
+        config["run"]["ingest_from"] = "base"
+        if enable:
+            _with_reference_date(config)
+
+    second, _, _ = toy(run_id="next", sm=sm, llm=llm, cfg_edit=replay)
+    second.run()
+    new = sm.requests[offset:]
+    assert not any(req.method != "GET" and not req.url.path.endswith("/search") for req in new)
+    headers = [req.headers.get("x-supermemory-reference-date") for req in new if req.url.path.endswith("/search")]
+    assert len(headers) == 4 and all(bool(header) == enable for header in headers)
+    assert verify_run(second.dir, agg)["ok"]
+
+    for section, field, replacement in (("supermemory", "base_url", "https://other.invalid"),
+                                        ("run", "namespace_prefix", "other"), ("ingest", "body", {"dreaming": "off"})):
+        def changed(config, section=section, field=field, replacement=replacement):
+            replay(config)
+            config[section][field] = replacement
+        with pytest.raises(StageError, match=r"different provider|differs from what run"):
+            toy(run_id=field, sm=sm, llm=llm, cfg_edit=changed)[0].plan()
+
+
+def test_tool_agent_requires_a_usable_choice_but_accepts_calls_without_text():
+    def error(body):
+        return response_error("tool-agent", "tool-turn", body)
+
+    assert error({"choices": []})
+    assert error({"choices": [{"finish_reason": "error", "message": {"content": "a"}}]})
+    assert error({"choices": [{"message": {"error": "failed"}}]})
+    assert error({"choices": [{"message": {"content": "", "tool_calls": [{}]}}]})
+    assert error({"choices": [{"message": {"content": ""}}]})
+    assert error({"choices": [{"message": {"refusal": "I can't answer"}}]}) is None
+    assert error({"choices": [{"message": {"content": "done"}}]}) is None
+    call = {"id": "a", "type": "function", "function": {"name": "read", "arguments": "{}"}}
+    assert error({"choices": [{"message": {"content": None, "tool_calls": [call]}}]}) is None
 
 
 def test_reference_date_header_is_opt_in_declared_and_only_on_search(toy):

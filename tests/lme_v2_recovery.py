@@ -8,6 +8,8 @@ from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
+
 sys.path.insert(0, str(Path("src/benchmarks/longmemeval-v2").resolve()))
 import cloud_memory
 import run
@@ -21,6 +23,7 @@ class RecoveryTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.output = self.root / "run"
         self.calls = Counter()
+        self.documents = {}
         self.bad = {"q2"}
         self.questions = [
             {"id": qid, "domain": "web", "question": qid, "question_type": "dynamic-environment",
@@ -44,10 +47,14 @@ class RecoveryTest(unittest.TestCase):
     def request(self, method, path, **kwargs):
         self.calls[method, path] += 1
         if path == "document":
+            self.documents[kwargs["json"]["id"]] = kwargs["json"]
             return {"id": kwargs["json"]["id"]}
         if path == "search":
             return {"results": [{"memory": "example"}]}
-        return {"system": {"status": "done", "dreamingStatus": "done"}}
+        doc = self.documents.get(path.removeprefix("document/"))
+        if doc is None:
+            httpx.Response(404, request=httpx.Request("GET", "https://example.invalid")).raise_for_status()
+        return {**doc, "system": {"status": "done", "dreamingStatus": "done"}}
 
     async def reader(self, client, args, messages):
         qid = messages[-1]["content"][-1]["text"].splitlines()[-1]
@@ -59,8 +66,6 @@ class RecoveryTest(unittest.TestCase):
             run.main()
 
     def test_driver_resume_produces_one_auditable_chain(self):
-        import httpx
-
         async def reply(client, args, messages):
             service = httpx.MockTransport(lambda _: httpx.Response(200, json={"result": "offline"}))
             async with httpx.AsyncClient(transport=service) as http:
@@ -130,6 +135,43 @@ class RecoveryTest(unittest.TestCase):
             self.execute()
         self.assertEqual(request.call_count, 3)
         self.assertEqual(self.grade.call_count, 2)
+
+    def lose_ack(self):
+        self.bad.clear()
+
+        def lost_ack(method, path, **kwargs):
+            response = self.request(method, path, **kwargs)
+            if method == "POST" and path == "document":
+                raise ConnectionError("lost response after commit")
+            return response
+
+        with (patch.object(cloud_memory.CloudMemory, "_request_json", side_effect=lost_ack),
+              self.assertRaisesRegex(ConnectionError, "lost response")):
+            self.execute()
+
+    def test_lost_ingestion_acknowledgement_does_not_repeat_a_write(self):
+        self.lose_ack()
+        self.execute()
+        self.assertEqual(self.calls["POST", "document"], 1)
+        self.assertEqual(len(self.documents), 1)
+        self.assertEqual(self.grade.call_count, 2)
+
+    def test_restart_will_not_overwrite_a_different_document(self):
+        self.lose_ack()
+        next(iter(self.documents.values()))["content"] = "different payload"
+        with self.assertRaisesRegex(RuntimeError, "Cannot reconcile"):
+            self.execute()
+        self.assertEqual(self.calls["POST", "document"], 1)
+        self.assertEqual(self.grade.call_count, 0)
+
+    def test_restart_will_not_treat_permission_failure_as_missing(self):
+        self.lose_ack()
+        response = httpx.Response(403, request=httpx.Request("GET", "https://example.invalid"))
+        with (patch.object(cloud_memory.CloudMemory, "_request_json", side_effect=lambda *_: response.raise_for_status()),
+              self.assertRaises(httpx.HTTPStatusError)):
+            self.execute()
+        self.assertEqual(self.calls["POST", "document"], 1)
+        self.assertEqual(self.grade.call_count, 0)
 
     def test_resume_after_mid_ingestion_failure_uses_same_namespace(self):
         self.bad.clear()

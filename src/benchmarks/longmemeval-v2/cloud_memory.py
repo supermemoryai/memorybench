@@ -5,6 +5,7 @@ import os
 import random
 import time
 import uuid
+from urllib.parse import quote
 
 import httpx
 from memory_modules.memory import Memory, register_memory
@@ -23,6 +24,7 @@ class CloudMemory(Memory):
         # A fresh namespace prevents a different question's history entering search.
         self.namespace = params.get("namespace") or f"lme-v2-{uuid.uuid4().hex}"
         self.documents = 0
+        self.restoring = params.get("restoring", False)
         self.max_attempts = int(params.get("max_attempts", 12))
         self.first_poll_seconds = float(params.get("first_poll_seconds", 10.0))
         self.poll_interval_seconds = float(params.get("poll_interval_seconds", 5.0))
@@ -38,6 +40,10 @@ class CloudMemory(Memory):
     def _request_json(self, method: str, path: str, **kwargs):
         last_exc: Exception | None = None
         for attempt in range(1, self.max_attempts + 1):
+            if method == "POST" and path == "document" and attempt > 1:
+                existing = self._stored_document(kwargs["json"])
+                if existing is not None:
+                    return existing
             try:
                 resp = self.client.request(method, path, **kwargs)
                 if resp.status_code in RETRYABLE_STATUS and attempt < self.max_attempts:
@@ -60,6 +66,19 @@ class CloudMemory(Memory):
             raise last_exc
         raise RuntimeError(f"Supermemory request failed after {self.max_attempts} attempts: {method} {path}")
 
+    def _stored_document(self, expected):
+        try:
+            item = self._request_json("GET", "document/" + quote(expected["id"], safe=""))
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+        metadata = item.get("metadata") or {}
+        if (item.get("id") != expected["id"] or item.get("content") != expected["content"]
+                or any(metadata.get(k) != v for k, v in expected["metadata"].items())):
+            raise RuntimeError(f"Cannot reconcile saved trajectory document {expected['id']}")
+        return item
+
     def insert(self, trajectory):
         # Keep the states and actions in order. Index accessibility text; the
         # upstream reader handles any question image separately.
@@ -70,12 +89,17 @@ class CloudMemory(Memory):
                             ensure_ascii=False)
         pending = []
         for start in range(0, max(len(text), 1), 32000):
-            result = self._request_json("POST", "document", json={
+            document = {
                 "id": f"{trajectory['id']}-{start}",
                 "content": header + "\n" + text[start:start + 32000],
                 "metadata": {"trajectoryId": trajectory["id"], "offset": start},
                 "dreaming": "instant",
-            })
+            }
+            result = self._stored_document(document) if self.restoring else None
+            if result is None:
+                # Chunks are submitted serially. The first missing ID ends the saved prefix.
+                self.restoring = False
+                result = self._request_json("POST", "document", json=document)
             pending.append(result["id"])
             self.documents += 1
 
@@ -83,7 +107,7 @@ class CloudMemory(Memory):
         time.sleep(self.first_poll_seconds)
         while pending:
             for doc_id in pending.copy():
-                system = self._request_json("GET", f"document/{doc_id}")["system"]
+                system = self._request_json("GET", "document/" + quote(doc_id, safe=""))["system"]
                 status = (system["status"], system["dreamingStatus"])
                 if status == ("done", "done"):
                     pending.remove(doc_id)

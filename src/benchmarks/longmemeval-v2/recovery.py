@@ -71,14 +71,17 @@ def restore_legacy(output, state, ids, stacks):
 
 
 def open_history(path, params, history, trajectories):
-    if not path.exists():
+    restoring = path.exists()
+    if not restoring:
         prefix = params.get("namespace_prefix")
         ns = f"{prefix}_{path.stem.removeprefix('history-')}" if prefix else "lme-v2-" + uuid.uuid4().hex
         save(path, {"namespace": ns, "ready": 0, "documents": 0})
     progress = read(path)
     if not 0 <= progress["ready"] <= len(history) or progress["documents"] < progress["ready"]:
         raise RuntimeError(f"Inconsistent history checkpoint {path.name}")
-    memory = CloudMemory({**params, "namespace": progress["namespace"]})
+    # A named namespace can outlive a checkpoint that predates creation of the history file.
+    memory = CloudMemory({**params, "namespace": progress["namespace"],
+                          "restoring": restoring or bool(params.get("namespace_prefix"))})
     memory.documents = progress["documents"]
     for tid in history[progress["ready"]:]:
         with action("ingest", tid, trajectories[tid]) as done:

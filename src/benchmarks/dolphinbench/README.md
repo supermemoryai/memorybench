@@ -144,7 +144,11 @@ Environment: `SUPERMEMORY_API_KEY` and the agent key named in the config (`api_k
 - otherwise the same request goes to OpenAI with `OPENAI_API_KEY`;
 - or to an OpenAI-compatible router: `MB_JUDGE_BASE_URL` (for example `https://openrouter.ai/api/v1`), `MB_JUDGE_KEY_ENV` (the name of the variable holding that router's key) and `MB_JUDGE_MODEL_PREFIX` (for example `openai/`). The run records which route it used (`judge_transport`), and a router-graded run cannot be packaged for the leaderboard (see the reported run above).
 
-Runs live in `data/dolphinbench/runs/<name>/` (`run.yaml`, `provenance.json`, `output/`). Stages resume where they stopped. Completed interactions and grades are never repeated. An interaction interrupted mid-flight leaves a `.inflight` marker that DolphinBench won't resume past; `reconcile RUN` clears it (and deletes a partial ingestion capture) so the next resume reruns it.
+Runs live in `data/dolphinbench/runs/<name>/` (`run.yaml`, `provenance.json`, `output/`). Stages reuse completed interactions and grades. An interruption leaves a `.inflight` marker.
+
+For the default harness, set `MEMORYBENCH_RESUME_INTERRUPTED=1` from the first invocation to save the application state before each session. On restart the driver checks the original input and passes any saved reply back through DolphinBench’s validator without calling the agent. If the call never returned, the driver restores application state, removes only that session’s partial capture, checks it is gone and retries the session. A retried model call can incur another charge. A changed input, frozen capture or missing checkpoint stops recovery.
+
+For older runs and other adapters, inspect the interrupted item before using `reconcile RUN`. It clears an unfinished call for retry and preserves returned evidence. Never discard a returned reply to force a second attempt.
 
 Use a new run name for every run. A run's namespaces are named after it, and ingestion does not check that they are empty, so a name used before (or a pilot and a run that share one) would add to the earlier run's documents.
 

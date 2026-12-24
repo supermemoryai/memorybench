@@ -435,8 +435,13 @@ class Run:
             if src_units.get(unit["key"]) != unit:
                 raise StageError(f"unit {unit['key']!r} differs from what run {self.ingest_from!r} ingested")
         ours, theirs = self.cfg, src_manifest["config"]
+        search_only = {"reference_date", "reference_date_rationale"} if self.provider_name == "supermemory" else set()
+
+        def storage(config):
+            return {key: value for key, value in config.get(self.provider_name, {}).items() if key not in search_only}
+
         same = (self.provider_name == theirs["run"].get("memory_provider", "supermemory")
-                and ours.get(self.provider_name, {}) == theirs.get(self.provider_name, {})
+                and storage(ours) == storage(theirs)
                 and ours.get("ingest", {}).get("body") == theirs.get("ingest", {}).get("body")
                 and ours["run"].get("namespace_prefix") == theirs["run"].get("namespace_prefix"))
         if not same:

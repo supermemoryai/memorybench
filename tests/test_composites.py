@@ -145,3 +145,89 @@ def test_driver_records_and_checks_actual_interactions_across_invocations(tmp_pa
     path.write_bytes(path.read_bytes().replace(b'"reader"', b'"tampered"', 1))
     with pytest.raises(ValueError, match="interaction"), recording(tmp_path, "longmemeval-v2"):
         pytest.fail("must reject damaged history before loading the driver")
+
+
+@pytest.mark.parametrize("phase", ["ingest", "http"])
+def test_cold_restart_requires_the_interrupted_input_and_keeps_original_evidence(tmp_path, phase):
+    import httpx
+
+    from protocol.interactions import action, audit, recording
+    from protocol.ledger import read_ledger
+
+    kind = "longmemeval-v2"
+    live = tmp_path / "live"
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    path = restored / "interactions.jsonl"
+    write_json(restored / "runtime_inputs/haystack.json", {"q": ["doc"]})
+    case = {"case_id": "q", "attempt": {"answer": "A"}, "verdict": {"passed": True},
+            "evidence": {"agent_trace": ["prompt"]}}
+
+    def snapshot():
+        path.write_bytes((live / path.name).read_bytes())
+
+    def send(_):
+        if phase == "http":
+            snapshot()
+        return httpx.Response(200, json={})
+
+    with recording(live, kind), action("ingest", "doc", ["original"]) as done:
+        if phase == "ingest":
+            snapshot()
+        with httpx.Client(transport=httpx.MockTransport(send)) as client:
+            client.post("https://example.invalid/document")
+        done(1)
+
+    prior = path.read_bytes()
+    with recording(restored, kind):
+        with action("ingest", "doc", ["different"]) as done:
+            with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200))) as client:
+                client.post("https://example.invalid/document")
+            done(1)
+        for step, output in [("retrieve", ["prompt"]), ("reader", "A"), ("grade", ["A", True])]:
+            with action(step, "q", {}) as done:
+                done(output)
+    assert audit(restored, kind, [case]) is None
+    with recording(restored, kind), action("ingest", "doc", ["original"]) as done:
+        done(1)
+    assert audit(restored, kind, [case])["ok"]
+    assert path.read_bytes().startswith(prior)
+    assert sum(r.get("error") == "Interrupted" for r in read_ledger(path)) == (2 if phase == "http" else 1)
+
+
+def test_unrelated_or_nested_http_success_cannot_close_a_standalone_write(tmp_path):
+    import httpx
+
+    from protocol.interactions import action, audit, recording
+
+    live, restored = tmp_path / "live", tmp_path / "restored"
+    restored.mkdir()
+    url = "https://fixture.invalid/store"
+    kind = "dolphinbench"
+
+    def snapshot(_):
+        (restored / "interactions.jsonl").write_bytes((live / "interactions.jsonl").read_bytes())
+        return httpx.Response(200)
+
+    with recording(live, kind), httpx.Client(transport=httpx.MockTransport(snapshot)) as client:
+        client.post(url, json={"id": "original"})
+    with recording(restored, kind), httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200))) as client:
+        client.post(url, json={"id": "another"})
+        with action("tests", "case", {}) as done:
+            client.post(url, json={"id": "original"})
+            done("ok")
+        assert audit(restored, kind, []) is None
+        client.post(url, json={"id": "original"})
+    assert audit(restored, kind, [])["ok"]
+
+
+def test_recording_does_not_take_over_an_active_writer(tmp_path):
+    import fcntl
+
+    from protocol.interactions import recording
+
+    with (tmp_path / "interactions.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(BlockingIOError), recording(tmp_path, "dolphinbench"):
+            pytest.fail("a second recorder must not run")
+    assert not (tmp_path / "interactions.jsonl").exists()

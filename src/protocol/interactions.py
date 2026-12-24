@@ -11,12 +11,14 @@ import hashlib
 import json
 import urllib.request
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .ledger import Ledger, canonical, read_ledger, sha256_text, verify_chain
+from .ledger import Ledger, canonical, sha256_text, verify_chain
 
 _active: Ledger | None = None
+_owner = ContextVar("interaction", default=None)
 
 
 def digest(value):
@@ -31,7 +33,10 @@ def action(step, key, inputs):
     if log is None:
         yield lambda value: value
         return
-    started = log.append({"step": step, "key": str(key), "input_sha256": digest(inputs)})
+    parent = _owner.get()
+    started = log.append({"step": step, "key": str(key), "input_sha256": digest(inputs),
+                          **({"parent": parent} if parent is not None else {})})
+    token = _owner.set(parent or started)
     result = {}
 
     def done(value):
@@ -45,11 +50,14 @@ def action(step, key, inputs):
         raise
     else:
         log.append({"start": started, **result})
+    finally:
+        _owner.reset(token)
 
 
 def _request(method, url, body):
     parts = urlsplit(str(url))
-    return action("http", f"{method} {parts.hostname}", [parts.path, digest(body)])
+    return action("http", f"{method} {parts.hostname}",
+                  [parts.scheme, parts.port, parts.path, parts.query, digest(body)])
 
 
 @contextmanager
@@ -97,31 +105,65 @@ def _transports():
         httpx.Client.send, httpx.AsyncClient.send, urllib.request.urlopen = send, send_async, open_url
 
 
-def _validate(path, kind):
-    chain = verify_chain(path)
-    if not chain["ok"] or not chain["records"] or next(read_ledger(path)).get("driver") != kind:
+def _history(path, kind):
+    pending, outputs = {}, {}
+    interrupted = set()
+
+    def visit(row):
+        if row["seq"] == 1 and row.get("driver") != kind:
+            raise ValueError("invalid upstream interaction history")
+        if "step" in row:
+            if "parent" in row and row["parent"] not in pending:
+                raise ValueError("interaction without active parent")
+            pending[row["seq"]] = row
+        if "start" in row:
+            start = pending.pop(row["start"], None)
+            if not start:
+                raise ValueError("interaction without matching start")
+            request = (start["step"], start["key"], start["input_sha256"])
+            if row.get("error") == "Interrupted" and "parent" not in start:
+                interrupted.add(request)
+            if "output_sha256" in row:
+                outputs[request[:2]] = row["output_sha256"]
+                if "parent" not in start:
+                    interrupted.discard(request)
+
+    chain = verify_chain(path, on_record=visit)
+    if not chain["ok"] or not chain["records"]:
         raise ValueError("invalid upstream interaction history")
-    return chain
+    return chain, pending, interrupted, outputs
 
 
 @contextmanager
 def recording(directory: Path, kind: str):
+    import fcntl
+
     global _active
     if _active is not None:
         raise RuntimeError("one upstream driver per interpreter")
-    path = directory / "interactions.jsonl"
-    if path.exists():
-        _validate(path, kind)
-    log = Ledger(path)
-    try:
-        if not log.seq:
-            log.append({"driver": kind, "format": 1})
-        _active = log
-        with _transports():
-            yield
-    finally:
-        _active = None
-        log.close()
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / "interactions.lock").open("a") as lock:
+        # A live writer's pending calls must never be mistaken for a crashed process.
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path = directory / "interactions.jsonl"
+        pending, interrupted = {}, set()
+        if path.exists():
+            _, pending, interrupted, _ = _history(path, kind)
+        log = Ledger(path)
+        try:
+            if not log.seq:
+                log.append({"driver": kind, "format": 1})
+            # Preserve each abandoned call. Only replay of the same logical input can satisfy the audit.
+            for seq, start in reversed(pending.items()):
+                log.append({"start": seq, "error": "Interrupted"})
+                if "parent" not in start:
+                    interrupted.add((start["step"], start["key"], start["input_sha256"]))
+            _active = log
+            with _transports():
+                yield interrupted
+        finally:
+            _active = None
+            log.close()
 
 
 def _expected(root, kind, cases):
@@ -148,19 +190,8 @@ def audit(root: Path, kind: str, cases: list[dict]):
     path = root / "interactions.jsonl"
     if not path.exists():
         return None
-    chain = _validate(path, kind)
-    pending = {}
-    outputs = {}
-    for row in read_ledger(path):
-        if "step" in row:
-            pending[row["seq"]] = (row["step"], row["key"])
-        if "start" in row:
-            start = pending.pop(row["start"], None)
-            if not start:
-                raise ValueError("interaction without matching start")
-            if "output_sha256" in row:
-                outputs[start] = row["output_sha256"]
-    complete = not pending and any(step == "http" for step, _ in outputs)
+    chain, pending, interrupted, outputs = _history(path, kind)
+    complete = not pending and not interrupted and any(step == "http" for step, _ in outputs)
     for stage, key, expected in _expected(root, kind, cases):
         value = outputs.get((stage, key))
         if not value:
