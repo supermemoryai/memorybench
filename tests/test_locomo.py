@@ -507,6 +507,29 @@ def offline_run(tmp_path, run_id: str, benchmark_cfg: dict, responder, **subset)
     return run, sm, llm
 
 
+def test_official_prompt_variants_still_require_the_recorded_context(tmp_path):
+    from protocol.audit import audit
+
+    run, _, _ = offline_run(tmp_path, "locomo-context", {}, lambda _: "example", limit=1)
+    assert all(ok for _, ok, _ in audit(run.dir))
+    path = next((run.dir / "questions").glob("*.json"))
+    trace = json.loads(path.read_text())
+    trace["profile"] = {"response": {"profile": {"static": [{"memory": "Not in the prompt"}]}}}
+    path.write_text(json.dumps(trace))
+    assert any(not ok and "context" in detail for _, ok, detail in audit(run.dir))
+
+
+def test_official_audit_rejects_one_extra_hint_even_on_a_single_question(tmp_path):
+    from protocol.audit import audit
+
+    run, _, _ = offline_run(tmp_path, "locomo-hint", {}, lambda _: "example", limit=1)
+    path = next((run.dir / "questions").glob("*.json"))
+    trace = json.loads(path.read_text())
+    trace["answer"]["request"]["messages"][0]["content"] += "\nHint from outside the release."
+    path.write_text(json.dumps(trace))
+    assert any(not ok and "official templates" in name for name, ok, _ in audit(run.dir))
+
+
 def test_end_to_end_offline_official_f1_on_one_conversation(tmp_path, raw):
     def responder(body):
         prompt = body["messages"][-1]["content"]

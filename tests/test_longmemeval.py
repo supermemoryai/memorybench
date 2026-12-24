@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 
+import httpx
 import pytest
 
 from protocol import official
@@ -155,6 +156,37 @@ def test_aggregation_matches_the_authors_print_qa_metrics(bench, loaded, tmp_pat
     for qtype, acc, n in re.findall(r"\t([\w-]+): ([\d.]+) \((\d+)\)", out):
         assert float(acc) == round(mine["by_question_type"][qtype]["accuracy"], 4)
         assert int(n) == mine["by_question_type"][qtype]["n"]
+
+
+def test_export_retains_only_the_profile_sections_in_the_reader_context(tmp_path):
+    from protocol.cli import main
+
+    class ProfileTarget(FakeSupermemory):
+        def handle(self, request):
+            if request.url.path.endswith("/profile"):
+                return httpx.Response(200, json={"profile": {
+                    "static": [{"memory": "Retained profile fact"}],
+                    "dynamic": [{"memory": "Withheld profile fact"}],
+                }})
+            return super().handle(request)
+
+    cfg = fake_config("longmemeval_s", "profile-run", subset={"limit": 1})
+    cfg.update(recall={"profile": True}, context={"profile_sections": ["static"]})
+    run = Run(tmp_path / "profile-run", cfg, LongMemEvalS, http_client=fake_http(ProfileTarget(), FakeLLM(lambda _: "yes")),
+              env=FAKE_ENV, sleep=lambda s: None, log=lambda m: None)
+    try:
+        run.run()
+    finally:
+        run.close()
+    assert main(["export-envelope", str(run.dir)]) == 0
+    row = json.loads(next((run.dir / "envelope/cases").glob("*.json")).read_text())
+    evidence = row["evidence"]
+    prompt = evidence["agent_trace"]["messages"][-1]["content"]
+    assert "Retained profile fact" in prompt and "Withheld profile fact" not in prompt
+    assert "Retained profile fact" in evidence["retrieved_context"]
+    assert "Withheld profile fact" not in evidence["retrieved_context"]
+    assert evidence["retrieved_context"] in prompt
+    assert evidence["profile"]["response"]["profile"]["dynamic"][0]["memory"] == "Withheld profile fact"
 
 
 def test_end_to_end_offline_on_three_real_questions(tmp_path):

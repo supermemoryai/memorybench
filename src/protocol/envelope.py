@@ -9,6 +9,7 @@ from pathlib import Path
 from statistics import fmean
 
 from . import artifacts, audit
+from .context import recorded_context
 from .ledger import canonical, sha256_text
 from .pipeline import StageError, judge_settings, read_json, safe_name, write_json
 from .types import Benchmark
@@ -106,7 +107,7 @@ def _composition(manifest: dict) -> tuple[dict, dict]:
     return bricks, changes
 
 
-def _export_case(trace: dict, store: Path, binary: bool) -> dict:
+def _export_case(trace: dict, store: Path, binary: bool, manifest: dict) -> dict:
     unit = read_json(store / "ingest" / f"{safe_name(trace['unit'])}.json")
     states = unit["ready"]["docs"]
     counts = [s.get("memoryCount") for s in states.values()]
@@ -122,7 +123,7 @@ def _export_case(trace: dict, store: Path, binary: bool) -> dict:
         "evidence": {
             "stored_memories": {"documents": len(states), "namespace": trace["namespace"],
                                 "count": sum(counts) if all(isinstance(v, int) for v in counts) else None},
-            "retrieved_context": trace["context"], "search": trace["search"], "profile": trace.get("profile"),
+            "retrieved_context": recorded_context(trace, manifest), "search": trace["search"], "profile": trace.get("profile"),
             "agent_trace": answer["request"], "tool_results": [], "final_output": answer["response_text"],
         },
     }
@@ -163,7 +164,7 @@ def export_run(directory: Path, bench: Benchmark, out: Path) -> Path:
         if key in files or not key:
             raise StageError("duplicate or empty case filename")
         files.add(key)
-        case = _export_case(artifacts.trace(directory, qid), directory.parent / store if store else directory, binary)
+        case = _export_case(artifacts.trace(directory, qid), directory.parent / store if store else directory, binary, manifest)
         categories[case["category"]].append(case["verdict"]["score"])
         write_json(out / "cases" / f"{key}.json", case)
     by_category = []

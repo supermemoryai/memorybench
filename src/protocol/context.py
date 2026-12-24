@@ -191,3 +191,18 @@ def format_profile(profile_body: dict | None, sections: list[str] | tuple[str, .
         if items:
             parts.append(f"### {titles[key]}\n" + "\n".join(f"- {t}" for t in items))
     return "\n\n".join(parts) or None
+
+
+def reader_context(benchmark: str, context: str, profile: str | None) -> str:
+    """The evidence block the published adapters put in the reader prompt."""
+    if not profile:
+        return context
+    heading = "Profile" if benchmark == "locomo" else "User profile"
+    return f"## {heading}\n{profile}\n\n{context}"
+
+
+def recorded_context(trace: dict, manifest: dict) -> str:
+    """Project only selected profile sections. Keep the unfiltered provider response separate."""
+    sections = manifest["config"].get("context", {}).get("profile_sections")
+    profile = format_profile((trace.get("profile") or {}).get("response"), sections)
+    return reader_context(manifest["benchmark"], trace["context"], profile)
