@@ -146,9 +146,9 @@ Environment: `SUPERMEMORY_API_KEY` and the agent key named in the config (`api_k
 
 Runs live in `data/dolphinbench/runs/<name>/` (`run.yaml`, `provenance.json`, `output/`). Stages reuse completed interactions and grades. An interruption leaves a `.inflight` marker.
 
-For the default harness, set `MEMORYBENCH_RESUME_INTERRUPTED=1` from the first invocation to save the application state before each session. On restart the driver checks the original input and passes any saved reply back through DolphinBench’s validator without calling the agent. If the call never returned, the driver restores application state, removes only that session’s partial capture, checks it is gone and retries the session. A retried model call can incur another charge. A changed input, frozen capture or missing checkpoint stops recovery.
+For the default harness, set `MEMORYBENCH_RESUME_INTERRUPTED=1` from the first invocation to save the application state before each session. On restart the driver checks the original input and passes a saved reply through DolphinBench’s validator without calling the agent. A checkpoint can lag several remote writes. Before the next ingestion call, the driver verifies the saved prefix, waits for any later captures to finish processing and checks each against its dated input. It removes only verified captures beyond that prefix, newest first, then checks the remaining IDs before recall. A retried model call can incur another charge. A changed input, frozen capture, missing checkpoint or unexplained write stops recovery.
 
-For older runs and other adapters, inspect the interrupted item before using `reconcile RUN`. It clears an unfinished call for retry and preserves returned evidence. Never discard a returned reply to force a second attempt.
+For older runs and other adapters, inspect the interrupted item before using `reconcile RUN`. It clears an unfinished call for retry and preserves returned evidence. Resume the original stage with the same settings to validate a saved reply. This does not recreate any missing interaction ledger. Never discard a returned reply to force a second attempt.
 
 Use a new run name for every run. A run's namespaces are named after it, and ingestion does not check that they are empty, so a name used before (or a pilot and a run that share one) would add to the earlier run's documents.
 

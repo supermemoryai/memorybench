@@ -67,17 +67,30 @@ class CloudMemory(Memory):
         raise RuntimeError(f"Supermemory request failed after {self.max_attempts} attempts: {method} {path}")
 
     def _stored_document(self, expected):
-        try:
-            item = self._request_json("GET", "document/" + quote(expected["id"], safe=""))
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 404:
-                return None
-            raise
-        metadata = item.get("metadata") or {}
-        if (item.get("id") != expected["id"] or item.get("content") != expected["content"]
-                or any(metadata.get(k) != v for k, v in expected["metadata"].items())):
-            raise RuntimeError(f"Cannot reconcile saved trajectory document {expected['id']}")
-        return item
+        deadline = time.monotonic() + 1200
+        seen = False
+        while True:
+            try:
+                item = self._request_json("GET", "document/" + quote(expected["id"], safe=""))
+            except httpx.HTTPStatusError as exc:
+                if not seen and exc.response.status_code == 404:
+                    return None
+                raise
+            seen = True
+            metadata = item.get("metadata") or {}
+            if (item.get("id") != expected["id"]
+                    or any(metadata.get(k) != v for k, v in expected["metadata"].items())):
+                break
+            # Cloud accepts the ID before publishing the trimmed document text.
+            status = (item.get("system") or {}).get("status")
+            if status not in {"queued", "extracting", "chunking", "embedding", "indexing", "processing"}:
+                if status != "failed" and item.get("content") in (expected["content"], expected["content"].strip()):
+                    return item
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Cloud document still processing: {expected['id']}")
+            time.sleep(self.poll_interval_seconds)
+        raise RuntimeError(f"Cannot reconcile saved trajectory document {expected['id']}")
 
     def insert(self, trajectory):
         # Keep the states and actions in order. Index accessibility text; the

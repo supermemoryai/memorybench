@@ -79,18 +79,24 @@ def cmd_list(_args) -> int:
     return 0
 
 
+def _run_driver(cmd: list[str]) -> int:
+    # sys.exit(-signal) wraps to 256-signal, hiding interruptions from the parent runner.
+    status = subprocess.call(cmd)
+    return 128 - status if status < 0 else status
+
+
 def cmd_longmemeval_v2(extra: list[str]) -> int:
     script = official.SRC / "benchmarks" / "longmemeval-v2" / "run.py"
     uv = shutil.which("uv")
     cmd = [uv, "run", "--script", str(script), *extra] if uv else [sys.executable, str(script), *extra]
-    return subprocess.call(cmd)
+    return _run_driver(cmd)
 
 
 def cmd_dolphinbench(extra: list[str]) -> int:
     script = official.SRC / "benchmarks" / "dolphinbench" / "mb_run.py"
     venv_py = official.REPO / "data" / "dolphinbench" / ".venv" / "bin" / "python"
     py = str(venv_py) if venv_py.exists() else sys.executable
-    return subprocess.call([py, str(script), *extra])
+    return _run_driver([py, str(script), *extra])
 
 
 def cmd_fetch(args) -> int:

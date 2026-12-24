@@ -217,6 +217,9 @@ def test_unrelated_or_nested_http_success_cannot_close_a_standalone_write(tmp_pa
             client.post(url, json={"id": "original"})
             done("ok")
         assert audit(restored, kind, []) is None
+        with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(503))) as failed:
+            failed.post(url, json={"id": "original"})
+        assert audit(restored, kind, []) is None
         client.post(url, json={"id": "original"})
     assert audit(restored, kind, [])["ok"]
 

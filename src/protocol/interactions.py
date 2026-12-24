@@ -31,7 +31,7 @@ def digest(value):
 def action(step, key, inputs):
     log = _active
     if log is None:
-        yield lambda value: value
+        yield lambda value, **_: value
         return
     parent = _owner.get()
     started = log.append({"step": step, "key": str(key), "input_sha256": digest(inputs),
@@ -39,8 +39,10 @@ def action(step, key, inputs):
     token = _owner.set(parent or started)
     result = {}
 
-    def done(value):
+    def done(value, *, status=None):
         result["output_sha256"] = digest(value)
+        if status is not None:
+            result["http_status"] = status
         return value
 
     try:
@@ -80,7 +82,7 @@ def _transports():
             body = digest(response.content)
         except httpx.ResponseNotRead:
             body = None
-        done([response.status_code, body])
+        done([response.status_code, body], status=response.status_code)
         return response
 
     def sync(client, request, *args, **kwargs):
@@ -95,7 +97,7 @@ def _transports():
         req = url if isinstance(url, urllib.request.Request) else urllib.request.Request(url)
         with _request(req.get_method(), req.full_url, req.data) as done:
             response = open_url(url, *args, **kwargs)
-            done(response.status)
+            done(response.status, status=response.status)
             return response
 
     httpx.Client.send, httpx.AsyncClient.send, urllib.request.urlopen = sync, asynchronous, open_request
@@ -124,6 +126,11 @@ def _history(path, kind):
             if row.get("error") == "Interrupted" and "parent" not in start:
                 interrupted.add(request)
             if "output_sha256" in row:
+                if start["step"] == "http" and not 200 <= row.get("http_status", 0) < 300:
+                    # Legacy digests witness traffic but do not prove a retry succeeded.
+                    if "http_status" not in row:
+                        outputs[request[:2]] = row["output_sha256"]
+                    return
                 outputs[request[:2]] = row["output_sha256"]
                 if "parent" not in start:
                     interrupted.discard(request)

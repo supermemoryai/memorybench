@@ -104,48 +104,65 @@ def official(stage, run_yaml, paid=False):
     return run_stage(runner_module(), stage, run_yaml, paid)
 
 
-def _restore_reply(runner, execute, controller, phase, persona, spec, path):
-    """Run the release's original validators on a durable reply without calling the agent again."""
-    from harness.adapter import InteractionRecord
-
-    reply = InteractionRecord(**runner.load_json(path.with_suffix(".returned").read_bytes()))
-    workspace = controller.directory / "apps" / persona / ("ingestion" if phase == "ingestion" else path.stem)
-    replay = copy.copy(controller)
-    replay.adapter = SimpleNamespace(run_interaction=lambda _: reply)
-    replay._apps = lambda *_: {"env": {"DOLPHINBENCH_LOG_PATH": str(workspace / "calls.jsonl")}}
-    with tempfile.TemporaryDirectory(dir=controller.directory, prefix=".replay-") as scratch:
-        replay.directory = Path(scratch)
-        value = execute(replay, phase, persona, spec)
-    if path.exists():
-        if runner.load_json(path.read_bytes()) != value:
-            raise ValueError(f"Saved result differs from returned evidence for {phase}/{persona}/{path.stem}")
-    else:
-        runner.save(path, value)
-    path.with_suffix(".inflight").unlink(missing_ok=True)
-    return value
-
-
-def _reset_capture(runner, controller, persona, item, source, snapshot, state):
-    """Rewind only the active ingestion session, never a frozen persona or another conversation."""
+def _restore_state(runner, persona, item, source, snapshot, state):
     key = f"ingestion/{persona}/{item}"
-    if (controller.directory / "checkpoints" / f"{persona}.json").exists() or not snapshot.exists():
+    if not snapshot.exists():
         raise ValueError(f"No safe application checkpoint for {key}")
     before = runner.load_json(snapshot.read_bytes())
     if before.get("source") != source or before.get("item") != item or "state" not in before:
         raise ValueError(f"Mismatched application checkpoint for {key}")
-    if controller.adapter.provider == "supermemory":
-        memory = controller.adapter._memory(persona, writable=True, phase="ingestion")
-        doc = f"{persona}-{item}"
-        if doc in memory.document_ids():
-            memory.delete_document(doc)
-            if doc in memory.document_ids():
-                raise ValueError(f"Partial capture still present for {key}")
-    elif controller.adapter.provider != "none":
-        raise ValueError(f"Provider needs manual reconciliation for {key}")
     if before["state"] is None:
         state.unlink(missing_ok=True)
     else:
         runner.save(state, before["state"])
+
+
+def _reconcile_history(controller, persona, item):
+    """The durable snapshot may predate several captures, including the first in-flight marker."""
+    from mb_harness import PERSONA_NAMES
+
+    key = f"ingestion/{persona}/{item}"
+    adapter = controller.adapter
+    if (controller.directory / "checkpoints" / f"{persona}.json").exists():
+        raise ValueError(f"Refusing to change a frozen store for {key}")
+    if adapter.provider == "none":
+        return
+    if adapter.provider != "supermemory":
+        raise ValueError(f"Provider needs manual reconciliation for {key}")
+    sessions = controller.release[persona]["sessions"]
+    ids = [str(row["id"]).zfill(6) for row in sessions]
+    start = ids.index(item)
+    for uid in ids[:start]:
+        if not controller._path("ingestion", persona, uid).is_file():
+            raise ValueError(f"Missing saved reply for ingestion/{persona}/{uid}")
+    docs = [f"{persona}-{uid}" for uid in ids]
+    memory = adapter._memory(persona, writable=True, phase="ingestion")
+    stored = set(memory.document_ids())
+    if len(stored) < start or set(docs[:len(stored)]) != stored:
+        raise ValueError(f"Unverified document history for {key}")
+    suffix = docs[start:len(stored)]
+    if not suffix:
+        return
+    # Never remove durable work or a document that belongs to another input.
+    for uid in ids[start:len(stored)]:
+        path = controller._path("ingestion", persona, uid)
+        if path.exists() or path.with_suffix(".returned").exists():
+            raise ValueError(f"Nonsequential saved reply for ingestion/{persona}/{uid}")
+    memory.wait_until_processed(suffix)
+    for index, doc in enumerate(suffix, start):
+        spec = sessions[index]
+        request = SimpleNamespace(narrative_time=spec["narrative_date"], message=spec["messages"][0].strip())
+        prompt = adapter._capture_content(PERSONA_NAMES[persona], request, "")
+        prefix = prompt + "\n\nAssistant: "
+        saved = memory.read_document(doc, length=len(prefix))
+        text = saved.get("content") or ""
+        if (saved.get("id") != doc or saved.get("date") != request.narrative_time
+                or not (text == prompt or text.startswith(prefix))):
+            raise ValueError(f"Mismatched capture for ingestion/{persona}/{ids[index]}")
+    for doc in reversed(suffix):
+        memory.delete_document(doc)
+    if set(memory.document_ids()) != set(docs[:start]):
+        raise ValueError(f"Could not restore document history for {key}")
 
 
 @contextmanager
@@ -156,31 +173,68 @@ def observe_runner(runner, directory, *, resume=False):
     from protocol.interactions import action, digest, recording
     execute, grade = runner.Runner._execute, runner.Runner._grade
     conversation = mb_harness.run_conversation
+    ready = set()
+
+    def restore_reply(controller, phase, persona, spec, path):
+        """Run the release's original validators on a durable reply without calling the agent again."""
+        from harness.adapter import InteractionRecord
+
+        reply = InteractionRecord(**runner.load_json(path.with_suffix(".returned").read_bytes()))
+        workspace = controller.directory / "apps" / persona / ("ingestion" if phase == "ingestion" else path.stem)
+        replay = copy.copy(controller)
+        replay.adapter = SimpleNamespace(run_interaction=lambda _: reply)
+        replay._apps = lambda *_: {"env": {"DOLPHINBENCH_LOG_PATH": str(workspace / "calls.jsonl")}}
+        with tempfile.TemporaryDirectory(dir=controller.directory, prefix=".replay-") as scratch:
+            replay.directory = Path(scratch)
+            value = execute(replay, phase, persona, spec)
+        if path.exists():
+            if runner.load_json(path.read_bytes()) != value:
+                raise ValueError(f"Saved result differs from returned evidence for {phase}/{persona}/{path.stem}")
+        else:
+            runner.save(path, value)
+        path.with_suffix(".inflight").unlink(missing_ok=True)
+        return value
 
     def interaction(self, phase, persona, spec):
         item = str(spec["id"]).zfill(6 if phase == "ingestion" else 3)
         path = self._path(phase, persona, item)
         key = f"{persona}/{item}"
         managed = resume and isinstance(self.adapter, mb_harness.MemorybenchHarness)
-        retry = managed and (phase, key, digest(spec)) in interrupted
+        retry = (phase, key, digest(spec)) in interrupted
+        marker = path.with_suffix(".inflight")
+        returned = path.with_suffix(".returned").exists()
+        if marker.exists() and runner.load_json(marker.read_bytes()) != {"source_sha256": runner.digest(spec)}:
+            raise ValueError(f"Unmatched interruption for {phase}/{key}")
+        if returned and not retry and (marker.exists() or not path.exists()):
+            # A legacy reply can be validated but cannot retroactively prove an observed interaction.
+            return restore_reply(self, phase, persona, spec, path)
         if path.exists() and not retry:
             return execute(self, phase, persona, spec)
         with action(phase, key, spec) as done:
+            if returned and retry:
+                return done(restore_reply(self, phase, persona, spec, path))
             if not managed:
                 return done(execute(self, phase, persona, spec))
-            marker = path.with_suffix(".inflight")
             snapshot = self.directory / "recovery" / f"{persona}.json"
             state = self.directory / "apps" / persona / "ingestion/state.json"
             source = runner.digest(spec)
-            if marker.exists() or path.exists() or path.with_suffix(".returned").exists():
-                if not retry or (marker.exists() and runner.load_json(marker.read_bytes()) != {"source_sha256": source}):
+            if marker.exists() or path.exists() or returned:
+                if not retry:
                     raise ValueError(f"Unmatched interruption for {phase}/{key}")
-                if path.with_suffix(".returned").exists():
-                    return done(_restore_reply(runner, execute, self, phase, persona, spec, path))
                 if path.exists():
                     raise ValueError(f"Missing returned evidence for {phase}/{key}")
                 if phase == "ingestion":
-                    _reset_capture(runner, self, persona, item, source, snapshot, state)
+                    _restore_state(runner, persona, item, source, snapshot, state)
+            if phase == "ingestion" and persona not in ready:
+                unresolved = path.with_suffix(".unresolved")
+                try:
+                    _reconcile_history(self, persona, item)
+                except Exception:
+                    runner.save(unresolved, {"source_sha256": source})
+                    raise
+                unresolved.unlink(missing_ok=True)
+                ready.add(persona)
+            if marker.exists():
                 marker.unlink()
             if phase == "ingestion":
                 runner.save(snapshot, {"source": source, "item": item,
