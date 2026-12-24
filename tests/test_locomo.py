@@ -21,6 +21,14 @@ import pytest
 import regex
 from nltk.stem import PorterStemmer
 
+from benchmarks.locomo.adapter import (
+    CAT5_ORDER_SEED,
+    OFFICIAL_READER_PARAMS,
+    RECHECK_SNIPPET,
+    SUPPORTING_CONTEXT,
+    LoCoMo,
+    final_answer,
+)
 from protocol import official
 from protocol.fakes import FAKE_ENV, FakeLLM, FakeSupermemory, fake_config, fake_http
 from protocol.pipeline import Run
@@ -38,15 +46,6 @@ try:
         official.ensure(_source, _path, download=False)
 except official.PinError:
     pytest.skip("pinned LoCoMo files not fetched", allow_module_level=True)
-
-from benchmarks.locomo.adapter import (
-    CAT5_ORDER_SEED,
-    OFFICIAL_READER_PARAMS,
-    RECHECK_SNIPPET,
-    SUPPORTING_CONTEXT,
-    LoCoMo,
-    final_answer,
-)
 
 COUNTS = {"multi-hop": 282, "temporal": 321, "open-domain": 96, "single-hop": 841, "adversarial": 446}
 
@@ -575,7 +574,7 @@ def test_end_to_end_offline_mem0_judge_on_a_subset(tmp_path):
         return "1. Nothing relevant.\nAnswer: it was in May 2023"
 
     cfg = {"protocol": "llm_judge_mem0", "judge_runs": 2}
-    run, sm, llm = offline_run(tmp_path, "locomo-j", cfg, responder, max_units=2, max_questions_per_unit=15)
+    run, _sm, llm = offline_run(tmp_path, "locomo-j", cfg, responder, max_units=2, max_questions_per_unit=15)
     plan = json.loads((run.dir / "plan.json").read_text())
     assert plan["n_questions"] == 30 and all(q["qtype"] != "adversarial" for q in plan["questions"])
     report = verify_run(run.dir, LoCoMo(cfg, None).aggregate)

@@ -48,7 +48,7 @@ def test_ledger_resumes_chain(tmp_path):
 
 
 def test_full_run_scores_and_verifies(toy):
-    run, sm, llm = toy()
+    run, sm, _llm = toy()
     run.run()
     scores = json.loads((run.dir / "scores.json").read_text())
     # q1-q3 are answerable from the stored text; q4 asks about something never said.
@@ -100,7 +100,7 @@ def test_nothing_can_be_ingested_after_freeze(toy):
 
 
 def test_await_waits_until_every_document_is_processed_and_has_formed_memories(toy):
-    run, sm, _ = toy(sm=FakeSupermemory(polls_until_done=3))
+    run, _sm, _ = toy(sm=FakeSupermemory(polls_until_done=3))
     run.run(["plan", "ingest", "await", "freeze"])
     polls = [r for r in read_ledger(run.dir / "ledger.jsonl") if r["purpose"] == "ingest.list"]
     assert len(polls) == 6  # two namespaces, each listed until every document reports status and dreamingStatus done
@@ -120,7 +120,7 @@ def test_status_listing_follows_pagination(toy):
                                                for i in range(250)] + units[0].docs)
             return units, questions
 
-    run, sm, _ = toy()
+    run, _sm, _ = toy()
     run.bench = Wide({}, None)
     run.run(["plan", "ingest", "await", "freeze"])
     lists = [r for r in read_ledger(run.dir / "ledger.jsonl") if r["purpose"] == "ingest.list" and "alice" in r["request"]["url"]]
@@ -469,7 +469,7 @@ def test_verify_catches_a_reference_date_edited_in_a_trace(toy):
 
 
 def test_failed_document_is_posted_again_and_logged(toy):
-    run, sm, _ = toy(sm=FakeSupermemory(failing_docs={"s2": 2}))
+    run, _sm, _ = toy(sm=FakeSupermemory(failing_docs={"s2": 2}))
     run.run(["plan", "ingest", "await", "freeze", "answer", "judge", "score"])
     rec = json.loads((run.dir / "ingest" / "alice.json").read_text())
     assert [r["n"] for r in rec["reposts"]] == [1, 2] and {r["id"] for r in rec["reposts"]} == {"s2"}
@@ -480,7 +480,7 @@ def test_failed_document_is_posted_again_and_logged(toy):
 
 
 def test_document_that_keeps_failing_stops_the_run(toy):
-    run, sm, _ = toy(sm=FakeSupermemory(failing_docs={"s2": 99}))
+    run, _sm, _ = toy(sm=FakeSupermemory(failing_docs={"s2": 99}))
     with pytest.raises(StageError, match="failed processing after 3 re-post"):
         run.run(["plan", "ingest", "await"])
 
@@ -541,7 +541,7 @@ def test_wait_for_each_processes_one_document_before_sending_the_next(toy):
     def edit(cfg):
         cfg.setdefault("ingest", {}).update({"wait_for_each": True, "wait_poll_seconds": 0.05})
 
-    run, sm, _ = toy(sm=FakeSupermemory(polls_until_done=2), cfg_edit=edit)
+    run, _sm, _ = toy(sm=FakeSupermemory(polls_until_done=2), cfg_edit=edit)
     run.run()
     alice = [(r["purpose"], r["tags"].get("doc")) for r in read_ledger(run.dir / "ledger.jsonl")
              if r["tags"].get("unit") == "alice" and r["purpose"] in ("ingest.add", "ingest.status")]
@@ -567,7 +567,7 @@ def test_max_in_flight_bounds_how_many_documents_are_processing(toy):
     def edit(cfg):
         cfg.setdefault("ingest", {}).update({"max_in_flight": 3, "wait_poll_seconds": 0.05})
 
-    run, sm, _ = toy(cfg_edit=edit)
+    run, _sm, _ = toy(cfg_edit=edit)
     run.bench = Wide({}, None)
     run.run(["plan", "ingest", "await", "freeze"])
     seq = [(r["purpose"], r["tags"].get("doc")) for r in read_ledger(run.dir / "ledger.jsonl")
@@ -615,7 +615,7 @@ def test_document_stuck_for_good_stops_the_run(toy):
     def edit(cfg):
         cfg.setdefault("ingest", {}).update({"max_in_flight": 1, "stuck_minutes": 0, "wait_poll_seconds": 0.05})
 
-    run, sm, _ = toy(sm=FakeSupermemory(stuck_docs={"s2": 99}), cfg_edit=edit)
+    run, _sm, _ = toy(sm=FakeSupermemory(stuck_docs={"s2": 99}), cfg_edit=edit)
     with pytest.raises(StageError, match="stuck in queued after 3 re-post"):
         run.run(["plan", "ingest"])
 

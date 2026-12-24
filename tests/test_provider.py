@@ -67,3 +67,30 @@ def test_external_provider_is_installed_through_entry_point(monkeypatch, tmp_pat
     discover.return_value = []
     with pytest.raises(ValueError, match="found 0"):
         providers.create_provider("missing", ctx)
+
+
+def test_an_alternate_reader_can_preserve_the_public_task_and_grader_identity():
+    from protocol.cli import load_config, resolve_config_path
+    from protocol.envelope import resolved_bricks
+
+    cfg = load_config(resolve_config_path(None, "longmemeval_s", None), "one")
+    cfg["run"]["subset"] = {"limit": 1}
+    provenance = {
+        "dataset": {"commit": "dataset-pin"},
+        "official_evaluation": {"commit": "grader-pin"},
+        "official_protocol": {"judge_model": "official-model"},
+        "free_choices": {"reader_prompt_sha256": "prompt-pin"},
+    }
+    defaults = resolved_bricks(cfg, provenance)
+    assert defaults["task_set"] == {
+        "id": "longmemeval_s", "version": "dataset-pin", "config": {"subset": {"limit": 1}},
+    }
+    assert defaults["grader"]["version"] == "grader-pin"
+    assert defaults["grader"]["config"]["model"] == "official-model"
+    assert defaults["agent_harness"]["config"]["prompt"] == "prompt-pin"
+    assert "api_key_env" not in defaults["memory_target"]["config"]
+    cfg["reader"]["model"] = "different"
+    changed = resolved_bricks(cfg, provenance)
+    assert {key for key in defaults if defaults[key] != changed[key]} == {"agent_harness"}
+    cfg["run"]["subset"]["limit"] = 2
+    assert resolved_bricks(cfg, provenance)["task_set"] != defaults["task_set"]

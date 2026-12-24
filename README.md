@@ -89,6 +89,8 @@ memorybench export-envelope data/protocol/runs/baseline
 
 The lexical baseline keeps documents on disk and still uses the configured reader and grader. The exporter verifies the ledger, checks the audit and writes `envelope/run.json` plus `envelope/cases/<id>.json`. Set `--output` to choose another directory. A partial run checks the pipeline and carries `verification.partial`. Use full verified runs for benchmark claims.
 
+If you replace a stage, `protocol.envelope.resolved_bricks(config, benchmark.provenance())` returns a snapshot of the dataset, provider, reader and grader identities. Use the loaded adapter and the same resolved configuration as the run. Keep the identities of the stages you retained and record each replacement explicitly. Only the verification and audit of a completed run establish its result.
+
 For LongMemEval-V2, pass the driver’s output directory. For DolphinBench, pass the run directory containing `provenance.json` and `output/` after grading. These drivers record upstream artifacts when scoring completes. The verification scope distinguishes that record from a per-request HTTP ledger. An old run missing its original evidence cannot be certified by exporting it.
 
 

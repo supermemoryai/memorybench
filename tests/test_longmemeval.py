@@ -186,6 +186,10 @@ def test_end_to_end_offline_on_three_real_questions(tmp_path):
     assert main(["export-envelope", str(run.dir)]) == 0
     output = run.dir / "envelope"
     exported = json.loads((output / "run.json").read_text())
+    from protocol.envelope import resolved_bricks
+
+    manifest = json.loads((run.dir / "manifest.json").read_text())
+    assert exported["bricks"] == resolved_bricks(manifest["config"], manifest["provenance"])
     assert exported["origin"] == "modded"  # The test double replaced the reader.
     assert "agent_harness" in exported["bricks_diff"]
     assert exported["verification"]["partial"] is True

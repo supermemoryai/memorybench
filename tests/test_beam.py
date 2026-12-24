@@ -19,21 +19,6 @@ import types
 import pytest
 from scipy.stats import kendalltau
 
-from protocol import official
-from protocol.fakes import FAKE_ENV, FakeLLM, FakeSupermemory, fake_config, fake_http
-from protocol.pipeline import Run
-from protocol.verify import verify_run
-
-CODE, CHATS = "beam_code", "beam_chats"
-try:
-    for _path in official.source_entry(CODE)["files"]:
-        official.ensure(CODE, _path, download=False)
-    for _path in official.source_entry(CHATS)["files"]:
-        if _path.startswith("chats/100K/"):
-            official.ensure(CHATS, _path, download=False)
-except official.PinError:
-    pytest.skip("pinned BEAM files not fetched", allow_module_level=True)
-
 from benchmarks.beam import adapter as beam_mod
 from benchmarks.beam.adapter import (
     ABILITIES,
@@ -48,6 +33,20 @@ from benchmarks.beam.adapter import (
     session_documents,
     sessions_of,
 )
+from protocol import official
+from protocol.fakes import FAKE_ENV, FakeLLM, FakeSupermemory, fake_config, fake_http
+from protocol.pipeline import Run
+from protocol.verify import verify_run
+
+CODE, CHATS = "beam_code", "beam_chats"
+try:
+    for _path in official.source_entry(CODE)["files"]:
+        official.ensure(CODE, _path, download=False)
+    for _path in official.source_entry(CHATS)["files"]:
+        if _path.startswith("chats/100K/"):
+            official.ensure(CHATS, _path, download=False)
+except official.PinError:
+    pytest.skip("pinned BEAM files not fetched", allow_module_level=True)
 
 EXPECTED = {  # tier: (questions, rubric nuggets, sessions in the official chat files)
     "100K": (400, 1051, 82),

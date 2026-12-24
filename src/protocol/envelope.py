@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from statistics import fmean
 
 from . import artifacts, audit
 from .ledger import canonical, sha256_text
-from .pipeline import StageError, read_json, safe_name, write_json
+from .pipeline import StageError, judge_settings, read_json, safe_name, write_json
 from .types import Benchmark
 from .verify import verify_run
 
@@ -18,19 +19,16 @@ def brick(name: str, version: str, config: dict) -> dict:
     return {"id": name, "version": version, "config": config}
 
 
-def _composition(manifest: dict) -> tuple[dict, dict]:
-    from .cli import load_config, resolve_config_path
+def resolved_bricks(cfg: dict, source: dict, *, judge: dict | None = None) -> dict:
+    """Describe the pinned benchmark without running it or claiming verification.
 
-    cfg = manifest["config"]
-    source = manifest["provenance"]
-    dataset = source["dataset"]
-    name = manifest["benchmark"]
+    Call with the resolved run configuration and the loaded adapter's provenance.
+    A caller replacing one stage can keep the other three identities intact.
+    """
+    name = cfg["run"]["benchmark"]
     params = cfg.get("benchmark", {})
-    preset = "beam" + source["tier"].lower() if name == "beam" else None
-    if name == "locomo" and source.get("protocol") == "official_f1":
-        preset = "official-f1"
-    defaults = load_config(resolve_config_path(None, name, preset), manifest["run_id"])
-    target = manifest.get("memory_provider", "supermemory")
+    dataset = source["dataset"]
+    target = cfg["run"].get("memory_provider", "supermemory")
     provider = {k: v for k, v in cfg.get(target, {}).items() if k not in {"api_key_env", "rpm", "reference_date_rationale"}}
     provider.update(search=cfg.get("search", {}), ingest=cfg.get("ingest", {}).get("body", {}))
     task = {k: params[k] for k in ("tier", "question_set", "max_items", "chat_variant", "max_doc_bytes") if k in params}
@@ -42,7 +40,7 @@ def _composition(manifest: dict) -> tuple[dict, dict]:
     reader.update(prompt=source.get("free_choices", {}).get("reader_prompt_sha256"),
                   context=cfg.get("context", {}), recall=cfg.get("recall", {}))
     protocol = source.get("protocol", "official")
-    grader = {"protocol": protocol, **manifest["model_choices"]["judge"]}
+    grader = {"protocol": protocol, **(judge if judge is not None else judge_settings(cfg))}
     pinned = source["official_evaluation"]
     if isinstance(pinned, list):
         grader["sources"] = [item["commit"] for item in pinned]
@@ -61,6 +59,22 @@ def _composition(manifest: dict) -> tuple[dict, dict]:
         "agent_harness": brick("upstream-reader", "2", reader),
         "grader": brick("upstream", version, grader),
     }
+    return deepcopy(bricks)
+
+
+def _composition(manifest: dict) -> tuple[dict, dict]:
+    from .cli import load_config, resolve_config_path
+
+    cfg = manifest["config"]
+    source = manifest["provenance"]
+    name = manifest["benchmark"]
+    params = cfg.get("benchmark", {})
+    preset = "beam" + source["tier"].lower() if name == "beam" else None
+    if name == "locomo" and source.get("protocol") == "official_f1":
+        preset = "official-f1"
+    defaults = load_config(resolve_config_path(None, name, preset), manifest["run_id"])
+    bricks = resolved_bricks(cfg, source, judge=manifest["model_choices"]["judge"])
+    grader = bricks["grader"]["config"]
     changes: dict[str, dict] = {}
 
     def compare(part, key, before, after):

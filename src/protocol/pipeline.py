@@ -50,6 +50,13 @@ class StageError(Exception):
     pass
 
 
+def judge_settings(cfg: dict) -> dict:
+    """Public judge choices recorded in both manifests and standalone compositions."""
+    return {"provider": cfg["judge"]["provider"],
+            "model_override": cfg.get("benchmark", {}).get("judge_model_override"),
+            "override_rationale": cfg["judge"].get("override_rationale")}
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -394,9 +401,7 @@ class Run:
                 "reader": {"provider": self.cfg["reader"]["provider"], "model": self.cfg["reader"]["model"],
                            "params": self.cfg["reader"].get("params", {}),
                            "rationale": self.cfg["reader"]["rationale"]},
-                "judge": {"provider": self.cfg["judge"]["provider"],
-                          "model_override": self.cfg.get("benchmark", {}).get("judge_model_override"),
-                          "override_rationale": self.cfg["judge"].get("override_rationale")},
+                "judge": judge_settings(self.cfg),
             },
             "provenance": self.bench.provenance(),
             "code": _git_state(official.REPO),
