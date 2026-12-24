@@ -134,6 +134,8 @@ memorybench dolphinbench status sm-instant-1                  # progress, cost, 
 memorybench dolphinbench retest sm-instant-1 path/to/other-recall.json --name sm-instant-1-b --confirm-paid-calls
 ```
 
+Use `--total-tests N` on `pilot` or `retest` to run at most N tests in total. Tests are chosen in rounds across the selected personas, after any window and per-persona `--tests` limits. This cap applies to evaluation. A pilot still ingests the requested messages per persona. A retest can narrow a saved slice and cannot expand it. Resume with the same slice or use a new name.
+
 `retest` ingests nothing and leaves the source run untouched. Its config may differ from the source run's only in `memory.recall` and `memory.reference_date`; anything else is refused, since what is in memory was decided by the source run's ingestion. It writes the difference to `retest.json` in the new run folder.
 
 Environment: `SUPERMEMORY_API_KEY` and the agent key named in the config (`api_key_env`). Grading uses DolphinBench's judge (`gpt-5.6-sol`, medium):

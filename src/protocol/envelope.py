@@ -148,7 +148,10 @@ def export_run(directory: Path, bench: Benchmark, out: Path) -> Path:
     metric = results["headline"]
     binary = metric == "overall_accuracy"  # ATM-Bench QS includes fractional Jaccard scores.
     store = (manifest.get("store") or {}).get("ingest_from")
-    refs = {"frozen_namespace_id": store, "source_attempts_run_id": (manifest.get("answers") or {}).get("answers_from")}
+    answers = (manifest.get("answers") or {}).get("answers_from")
+    if answers:
+        diff["verification"] = {"from": "upstream-ledger", "to": "saved-attempts"}
+    refs = {"source_attempts_run_id": answers} if answers else {"frozen_namespace_id": store}
     categories = defaultdict(list)
     files = set()
     if out.resolve() == directory.resolve():
@@ -174,6 +177,7 @@ def export_run(directory: Path, bench: Benchmark, out: Path) -> Path:
         "bricks": bricks, "origin": "modded" if diff else "stock", "bricks_diff": diff,
         "stage_refs": {k: v for k, v in refs.items() if v}, "git_sha": manifest["code"].get("commit"),
         "verification": {"ok": True, "audit_ok": True, "ledger": scores["ledger"], "partial": manifest["is_subset"],
+                         **({"ingest_from": store} if answers and store else {}),
                          "plan_sha256": manifest["plan_sha256"], "config_sha256": manifest["config_sha256"],
                          "pins_sha256": sha256_text(canonical([manifest["provenance"][k] for k in ("dataset", "official_evaluation")])),
                          "source_sha256": manifest["code"]["source_sha256"],

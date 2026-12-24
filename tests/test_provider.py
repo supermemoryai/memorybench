@@ -94,3 +94,11 @@ def test_an_alternate_reader_can_preserve_the_public_task_and_grader_identity():
     assert {key for key in defaults if defaults[key] != changed[key]} == {"agent_harness"}
     cfg["run"]["subset"]["limit"] = 2
     assert resolved_bricks(cfg, provenance)["task_set"] != defaults["task_set"]
+
+
+def test_lexical_ranker_uses_unique_terms_and_keeps_insertion_order():
+    from protocol.providers.lexical import rank
+
+    docs = [{"id": i, "content": text} for i, text in enumerate(["NYC train", "Train", "NYC", "Boston"])]
+    assert [(h["id"], h["score"]) for h in rank(docs, "NYC train train", 2)] == [(0, 2), (1, 1)]
+    assert all("score" not in doc for doc in docs)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 
 from ..ledger import read_ledger
@@ -12,6 +13,18 @@ from ..transport import Attempt, CallResult, Transport
 
 def _tokens(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.casefold()))
+
+
+def rank(docs: Iterable[dict], query: str, limit: int) -> list[dict]:
+    """Rank by the number of distinct matching terms, with ties in source order."""
+    words = _tokens(query)
+    hits = []
+    for doc in docs:
+        score = len(words & _tokens(doc["content"]))
+        if score:
+            hits.append({"chunk": doc["content"], "metadata": doc.get("metadata", {}), "score": score, "id": doc["id"]})
+    hits.sort(key=lambda item: -item["score"])
+    return hits[:limit]
 
 
 class Lexical:
@@ -65,14 +78,8 @@ class Lexical:
         return self._call(ns, "ingest.list", {"limit": limit, "cursor": cursor}, page, tags)
 
     def search(self, ns, body, tags=None, reference_date=None):
-        words = _tokens(body["query"])
-        hits = []
-        for doc in self.docs[ns].values():
-            score = len(words & _tokens(doc["content"]))
-            if score:
-                hits.append({"chunk": doc["content"], "metadata": doc.get("metadata", {}), "score": score, "id": doc["id"]})
-        hits.sort(key=lambda item: -item["score"])
-        return self._call(ns, "search", body, {"results": hits[:body.get("limit", 10)]}, tags)
+        hits = rank(self.docs[ns].values(), body["query"], body.get("limit", 10))
+        return self._call(ns, "search", body, {"results": hits}, tags)
 
     def profile(self, ns, body=None, tags=None):
         return self._call(ns, "profile", body or {}, {"static": [], "dynamic": []}, tags)

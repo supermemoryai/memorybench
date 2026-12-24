@@ -166,7 +166,7 @@ def test_end_to_end_offline_on_three_real_questions(tmp_path):
 
     cfg = fake_config("longmemeval_s", "lme-offline", subset={"max_units": 3})
     sm, llm = FakeSupermemory(), FakeLLM(responder)
-    run = Run(tmp_path / "lme", cfg, LongMemEvalS, http_client=fake_http(sm, llm), env=FAKE_ENV,
+    run = Run(tmp_path / "lme-offline", cfg, LongMemEvalS, http_client=fake_http(sm, llm), env=FAKE_ENV,
               sleep=lambda s: None, log=lambda m: None)
     try:
         run.run()
@@ -202,6 +202,19 @@ def test_end_to_end_offline_on_three_real_questions(tmp_path):
     assert case["evidence"]["retrieved_context"] == trace["context"]
     assert case["verdict"]["score"] == trace["judge"]["score"]
     assert "diagnosis" not in case
+    regrade = fake_config("longmemeval_s", "regrade", answers_from="lme-offline", subset={"max_units": 3})
+    del regrade["reader"]
+    rerun = Run(tmp_path / "regrade", regrade, LongMemEvalS, http_client=fake_http(sm, llm), env=FAKE_ENV,
+                sleep=lambda s: None, log=lambda m: None)
+    try:
+        rerun.run()
+    finally:
+        rerun.close()
+    assert main(["export-envelope", str(rerun.dir)]) == 0
+    result = json.loads((rerun.dir / "envelope/run.json").read_text())
+    assert result["stage_refs"] == {"source_attempts_run_id": "lme-offline"}
+    assert result["verification"]["ingest_from"] == "lme-offline"
+    assert result["bricks_diff"]["verification"]["to"] == "saved-attempts"
     # Cloud reports roll up the official score sheet and wrap the original traces.
     (run.dir / "report.json").write_text(json.dumps({"official": json.loads((run.dir / "scores.json").read_text())}))
     (run.dir / "scores.json").unlink()

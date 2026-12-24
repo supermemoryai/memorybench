@@ -58,6 +58,30 @@ class RecoveryTest(unittest.TestCase):
         with patch.object(sys, "argv", ["run", "--output", str(self.output), "--all", "--allow-existing", *extra]):
             run.main()
 
+    def test_driver_resume_produces_one_auditable_chain(self):
+        import httpx
+
+        async def reply(client, args, messages):
+            service = httpx.MockTransport(lambda _: httpx.Response(200, json={"result": "offline"}))
+            async with httpx.AsyncClient(transport=service) as http:
+                await http.post("https://example.invalid/reader", json={"messages": messages})
+            return await self.reader(client, args, messages)
+
+        with patch.object(harness, "call_reader_model_async", side_effect=reply):
+            with self.assertRaisesRegex(RuntimeError, "Empty reader"):
+                self.execute()
+            path = self.output / "interactions.jsonl"
+            saved = path.read_bytes()
+            self.bad.clear()
+            self.execute()
+        self.assertTrue(path.read_bytes().startswith(saved))
+        from protocol.interactions import audit
+        rows = [json.loads(row) for row in (self.output / "per_question.jsonl").read_text().splitlines()]
+        cases = [{"case_id": r["question_id"], "attempt": {"answer": r["response_raw"]},
+                  "verdict": {"passed": r["score_bool"]}, "evidence": {"agent_trace": r["prompt_messages"]}}
+                 for r in rows]
+        self.assertTrue(audit(self.output, "longmemeval-v2", cases)["ok"])
+
     def test_empty_reader_retries_only_that_question(self):
         with self.assertRaisesRegex(RuntimeError, "Empty reader"):
             self.execute()

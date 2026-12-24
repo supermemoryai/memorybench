@@ -1,4 +1,4 @@
-"""Completion records for upstream drivers with their own transport. Standard library only.
+"""File inventory sealed after scoring, separate from the live interaction chain.
 
 A driver calls seal only after the authors' scorer completes. An exporter can validate
 the resulting evidence but never creates a missing ledger from old, unverified output.
@@ -26,7 +26,7 @@ PATTERNS = {
 
 
 def _inventory(directory: Path, kind: str):
-    for pattern in PATTERNS[kind]:
+    for pattern in ("interactions.jsonl", *PATTERNS[kind]):
         for path in sorted(directory.glob(pattern)):
             if not path.resolve().is_relative_to(directory.resolve()):
                 raise ValueError("upstream artifact outside run directory")

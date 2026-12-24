@@ -148,7 +148,8 @@ def check_composite(directory: Path) -> int:
     except (OSError, TypeError, KeyError, ValueError) as exc:
         print(f"Invalid upstream run: {exc}", file=sys.stderr)
         return 1
-    print(f"VERIFIED upstream artifact ledger, coverage and scores for {run['scoreboard']['total']} cases")
+    level = "interaction ledger and artifacts" if run["verification"]["audit_ok"] else "artifacts only (no complete interaction ledger)"
+    print(f"VERIFIED {level}, coverage and scores for {run['scoreboard']['total']} cases")
     return 0
 
 

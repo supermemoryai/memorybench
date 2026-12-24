@@ -35,6 +35,8 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from itertools import zip_longest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -80,7 +82,7 @@ def write_run(directory: Path, config: dict, name: str, output="output"):
     directory.mkdir(parents=True, exist_ok=True)
     run_yaml = directory / "run.yaml"
     run_yaml.write_text(yaml.safe_dump({
-        "release": os.path.relpath(RELEASE, directory), "output": output,
+        "release": os.path.relpath(RELEASE.resolve(), directory.resolve()), "output": output,
         "adapter": adapter, "options": options}, sort_keys=False))
     # None when this is not a git checkout (a copied tree); the driver files' hashes are in the run's identity either way
     sha = subprocess.run(["git", "-C", str(MB_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() if IS_CHECKOUT else None
@@ -97,7 +99,52 @@ def load_config(path):
 
 def official(stage, run_yaml, paid=False):
     """DolphinBench's own runner stage, unchanged (prepare, package, --sequential)."""
-    return runner_module().main([stage, "--config", str(run_yaml), *paid_flag(paid)])
+    return run_stage(runner_module(), stage, run_yaml, paid)
+
+
+@contextmanager
+def observe_runner(runner, directory):
+    """Record the official calls without changing prompts, results or resume decisions."""
+    sys.path.insert(0, str(HERE.parents[1]))
+    import mb_harness
+    from protocol.interactions import action, recording
+    execute, grade = runner.Runner._execute, runner.Runner._grade
+    conversation = mb_harness.run_conversation
+
+    def interaction(self, phase, persona, spec):
+        item = str(spec["id"]).zfill(6 if phase == "ingestion" else 3)
+        if self._path(phase, persona, item).exists():
+            return execute(self, phase, persona, spec)
+        with action(phase, f"{persona}/{item}", spec) as done:
+            return done(execute(self, phase, persona, spec))
+
+    def verdict(self, spec, evidence):
+        row = evidence["row"]
+        with action("grades", f"{row['persona']}/{row['test_id']}", [spec, evidence]) as done:
+            return done(grade(self, spec, evidence))
+
+    async def observed(model, system_messages, user_message, tools, execute_tool, max_turns, fill=None):
+        async def invoke(name, arguments):
+            with action("tool", name, arguments) as done:
+                return done(await execute_tool(name, arguments))
+        return await conversation(model, system_messages, user_message, tools, invoke, max_turns, fill)
+
+    with recording(directory, "dolphinbench"):
+        try:
+            runner.Runner._execute, runner.Runner._grade = interaction, verdict
+            mb_harness.run_conversation = observed
+            yield
+        finally:
+            runner.Runner._execute, runner.Runner._grade = execute, grade
+            mb_harness.run_conversation = conversation
+
+
+def run_stage(runner, stage, run_yaml, paid):
+    command = [stage, "--config", str(run_yaml), *paid_flag(paid)]
+    if stage not in {"ingest", "evaluate"}:
+        return runner.main(command)
+    with observe_runner(runner, run_yaml.parent):
+        return runner.main(command)
 
 
 def paid_flag(confirmed):
@@ -199,8 +246,15 @@ def prepare(args):
     return official("prepare", run_yaml)
 
 
+def saved_stage(args):
+    directory = run_dir(args.run)
+    if (directory / "pilot.json").exists():
+        slice_release(runner_module(), json.loads((directory / "pilot.json").read_text()))
+    return directory / "run.yaml"
+
+
 def ingest(args):
-    run_yaml = run_dir(args.run) / "run.yaml"
+    run_yaml = saved_stage(args)
     if args.sequential:
         return official("ingest", run_yaml, args.confirm_paid_calls)
     return parallel_stage("ingest", run_yaml, args)
@@ -223,7 +277,7 @@ def seal_run(directory):
 
 
 def evaluate(args):
-    run_yaml = run_dir(args.run) / "run.yaml"
+    run_yaml = saved_stage(args)
     result = (official("evaluate", run_yaml, args.confirm_paid_calls) if args.sequential
               else parallel_stage("evaluate", run_yaml, args))
     if not result:
@@ -234,7 +288,7 @@ def evaluate(args):
 def parallel_stage(stage, run_yaml, args):
     runner = runner_module()
     install_parallel(runner, args.workers)
-    return runner.main([stage, "--config", str(run_yaml), *paid_flag(args.confirm_paid_calls)])
+    return run_stage(runner, stage, run_yaml, args.confirm_paid_calls)
 
 
 def package(args):
@@ -264,6 +318,20 @@ def slice_release(runner, plan):
                 part["sessions"] = part["sessions"][:plan["sessions"]]
                 part["tests"] = part["tests"][:plan["tests"]]
             out[persona] = part
+        if "total_tests" in plan:
+            # Select across personas in rounds. Leave ingestion and checkpoint
+            # coverage alone, including personas without a test in this slice.
+            remaining = plan["total_tests"]
+            counts = dict.fromkeys(out, 0)
+            for group in zip_longest(*(part["tests"] for part in out.values())):
+                for persona, test in zip(out, group, strict=True):
+                    if test is not None and remaining:
+                        counts[persona] += 1
+                        remaining -= 1
+                if not remaining:
+                    break
+            for persona, count in counts.items():
+                out[persona]["tests"] = out[persona]["tests"][:count]
         print(", ".join(f"{p}: {len(v['sessions'])} messages, {len(v['tests'])} tests" for p, v in out.items()),
               flush=True)
         return out
@@ -274,7 +342,10 @@ def pilot(args):
     directory = DATA / "pilots" / args.name
     personas = PERSONAS if args.persona == "all" else (args.persona,)
     plan = {"personas": list(personas), "window": args.window,
-            "sessions": None if args.window else args.sessions, "tests": None if args.window else args.tests}
+            "sessions": None if args.window else args.sessions,
+            "tests": None if args.window else (args.tests or args.total_tests or 10)}
+    if args.total_tests:
+        plan["total_tests"] = args.total_tests
     if (directory / "run.yaml").exists():
         if json.loads((directory / "pilot.json").read_text()) != plan:
             raise SystemExit(f"{directory} exists with a different slice; pick a new --name")
@@ -288,7 +359,7 @@ def pilot(args):
     install_parallel(runner, args.workers, grade=args.grade)
     stages = ("ingest", "evaluate") if (directory / "output" / "run.json").exists() else ("prepare", "ingest", "evaluate")
     for stage in stages:
-        code = runner.main([stage, "--config", str(run_yaml), *paid_flag(args.confirm_paid_calls)])
+        code = run_stage(runner, stage, run_yaml, args.confirm_paid_calls)
         if code:
             return code
     if args.grade:
@@ -300,6 +371,15 @@ def pilot(args):
 # What is in memory was decided by the source run's ingestion. A retest may change only how the agent reads it
 # (memory.recall and memory.reference_date); the agent, the memory settings and the namespaces must be the source's.
 RETEST_MAY_CHANGE = ("recall", "reference_date")
+
+
+def retest_plan(plan, total_tests):
+    """A retest can narrow a frozen pilot but must never expand it."""
+    if total_tests is None or total_tests >= 600:
+        return plan
+    if plan is None:
+        plan = {"personas": list(PERSONAS), "window": None, "sessions": None, "tests": None}
+    return {**plan, "total_tests": min(plan.get("total_tests", total_tests), total_tests)}
 
 
 def retest(args):
@@ -318,6 +398,7 @@ def retest(args):
         raise SystemExit(f"{args.config} differs from {args.run} outside memory.{'/'.join(RETEST_MAY_CHANGE)} "
                          f"(in: {', '.join(differing) or 'adapter'}); a retest only changes how memory is read")
     plan = json.loads((source / "pilot.json").read_text()) if (source / "pilot.json").exists() else None
+    plan = retest_plan(plan, args.total_tests)
     for persona in (plan["personas"] if plan else PERSONAS):
         if not (source / "output" / "checkpoints" / f"{persona}.json").exists():
             raise SystemExit(f"{args.run} has not frozen {persona}'s memory yet")
@@ -330,6 +411,9 @@ def retest(args):
             raise SystemExit(f"{directory} exists and is not a retest of {args.run}; pick a new --name")
         if yaml.safe_load(run_yaml.read_text())["options"] != new:
             raise SystemExit(f"{directory} was started with a different config; pick a new --name")
+        saved = directory / "pilot.json"
+        if (json.loads(saved.read_text()) if saved.exists() else None) != plan:
+            raise SystemExit(f"{directory} was started with a different slice; pick a new --name")
         print(f"Resuming retest {args.name}")
     else:
         write_run(directory, {**load_config(args.config), "adapter": adapter}, old["options"]["run_name"])
@@ -361,7 +445,7 @@ def retest(args):
         else:
             shutil.copy2(origin, staging)
         staging.rename(target)
-    code = runner.main(["evaluate", "--config", str(run_yaml), *paid_flag(args.confirm_paid_calls)])
+    code = run_stage(runner, "evaluate", run_yaml, args.confirm_paid_calls)
     if code:
         return code
     seal_run(directory)
@@ -604,6 +688,13 @@ def estimate(args):
     print(f"Grading: gpt-5.6-sol (medium) on {judge_transport()}, one call per semantic check (~1-3 per test)")
 
 
+def positive(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("expected a positive count")
+    return number
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="stage", required=True)
@@ -626,6 +717,7 @@ def main(argv=None):
         p.add_argument("--sequential", action="store_true", help="DolphinBench's own one-at-a-time loop")
         p.add_argument("--workers", type=int, default=8, help="parallel tests (ingestion runs one thread per persona)")
     p = sub.add_parser("retest")
+    p.add_argument("--total-tests", type=positive, help="maximum number of tests across all source personas")
     p.add_argument("run")
     p.add_argument("config")
     p.add_argument("--name", required=True)
@@ -642,9 +734,10 @@ def main(argv=None):
     p.add_argument("config")
     p.add_argument("--name", required=True)
     p.add_argument("--persona", choices=(*PERSONAS, "all"), default="morgan")
-    p.add_argument("--sessions", type=int, default=100)
-    p.add_argument("--tests", type=int, default=10)
-    p.add_argument("--window", type=int, help="first N messages per persona, and only tests answerable from them")
+    p.add_argument("--sessions", type=positive, default=100)
+    p.add_argument("--tests", type=positive, help="tests per persona (default 10 without --total-tests)")
+    p.add_argument("--total-tests", type=positive, help="maximum number of tests across all selected personas")
+    p.add_argument("--window", type=positive, help="first N messages per persona, and only tests answerable from them")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--grade", action="store_true", help="also grade (needs a key for the judge; see the README)")
     p.add_argument("--confirm-paid-calls", action="store_true")

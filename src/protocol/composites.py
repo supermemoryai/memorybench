@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import composite_ledger as ledger
 from .envelope import brick
+from .interactions import audit
 from .pipeline import read_json, safe_name, write_json
 
 
@@ -112,6 +113,14 @@ def _dolphin(root):
                for phase in (["tests"] if refs else ["ingestion", "tests"]))
     default = "mb_harness:MemorybenchHarness"
     diff = {} if name == default else {"agent_harness": {"id": {"from": default, "to": name}}}
+    defaults = Path(__file__).resolve().parents[1] / "benchmarks" / "dolphinbench" / "configs" / "supermemory-instant.json"
+    expected = read_json(defaults)["agent"]
+    for key in (agent.keys() | expected.keys()) - {"api_key_env", "prices_per_1m"}:
+        if agent.get(key) != expected.get(key):
+            diff.setdefault("agent_harness", {})[key] = {"from": expected.get(key), "to": agent.get(key)}
+    transport = adapter.get("judge_transport", provenance.get("judge_transport"))
+    if transport and transport not in {"azure", "openai"}:
+        diff["grader"] = {"transport": {"from": "azure", "to": transport}}
     if partial:
         diff["task_set"] = {"scope": {"from": "release", "to": read_json(root / "pilot.json")}}
     return {
@@ -119,7 +128,7 @@ def _dolphin(root):
             "task_set": brick("dolphinbench", ledger.DOLPHIN_CODE, {"release": identity["release"]}),
             "memory_target": brick(memory.get("provider", "none"), "1", memory),
             "agent_harness": brick(name, ledger.DOLPHIN_CODE, agent),
-            "grader": brick("tool_trace", ledger.DOLPHIN_CODE, {"transport": provenance.get("judge_transport")}),
+            "grader": brick("tool_trace", ledger.DOLPHIN_CODE, {"transport": transport}),
         },
         "created_at": provenance["created"], "git_sha": provenance.get("memorybench_git_sha"),
         "bricks_diff": diff, "stage_refs": refs, "partial": partial,
@@ -147,9 +156,16 @@ def check(root: Path, out: Path | None = None) -> dict:
     board.update(total=len(cases), passed=passed, categories=[
         {"category": k, "score": sum(vals) / len(vals), "total": len(vals), "passed": int(sum(vals))}
         for k, vals in sorted(groups.items())])
+    interactions = audit(root, kind, cases)
+    verification = {"ok": True, "audit_ok": interactions is not None, "artifact_manifest": chain,
+                    "partial": run.pop("partial"), "upstream_commit": ledger.PINS[kind]}
+    if interactions:
+        verification.update(scope="upstream_interactions", ledger=interactions)
+    else:
+        verification["scope"] = "upstream_artifacts"
+        run["bricks_diff"]["verification"] = {"from": "upstream_interactions", "to": "upstream_artifacts"}
     run.update(schema_version=2, id=root.resolve().name, slug=kind, origin="modded" if run["bricks_diff"] else "stock",
-               verification={"ok": True, "audit_ok": True, "scope": "upstream_artifacts", "ledger": chain,
-                             "partial": run.pop("partial"), "upstream_commit": ledger.PINS[kind]})
+               verification=verification)
     if out is not None:
         for case in cases:
             write_json(out / "cases" / f"{safe_name(case['case_id'])}.json", case)

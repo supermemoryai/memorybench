@@ -91,7 +91,9 @@ The lexical baseline keeps documents on disk and still uses the configured reade
 
 If you replace a stage, `protocol.envelope.resolved_bricks(config, benchmark.provenance())` returns a snapshot of the dataset, provider, reader and grader identities. Use the loaded adapter and the same resolved configuration as the run. Keep the identities of the stages you retained and record each replacement explicitly. Only the verification and audit of a completed run establish its result.
 
-For LongMemEval-V2, pass the driver’s output directory. For DolphinBench, pass the run directory containing `provenance.json` and `output/` after grading. These drivers record upstream artifacts when scoring completes. The verification scope distinguishes that record from a per-request HTTP ledger. An old run missing its original evidence cannot be certified by exporting it.
+For LongMemEval-V2, pass the driver’s output directory. For DolphinBench, pass the run directory containing `provenance.json` and `output/` after grading. These drivers append request and result digests to `interactions.jsonl` during execution. The saved artifact inventory includes the final chain and upstream outputs. An interaction audit checks that chain against the actual case results. A driver with only a matching file inventory can export the run as Modded with `verification.scope = upstream_artifacts`. It cannot claim an interaction audit.
+
+A regrade carries `stage_refs.source_attempts_run_id` and records any inherited store in `verification.ingest_from`. Only a run reading directly from a frozen store sets `stage_refs.frozen_namespace_id`. A repeated grade reuses the same evidence.
 
 
 ### Verify, audit, report, and compare
