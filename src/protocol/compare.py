@@ -18,7 +18,7 @@ from pathlib import Path
 def load(run: Path) -> dict[str, dict]:
     out = {}
     for path in sorted((run / "questions").glob("*.json")):
-        t = json.loads(path.read_text())
+        t = json.loads(path.read_text(encoding="utf-8"))
         if t.get("status") == "judged" and t["judge"]["label"] != "excluded":
             out[t["qid"]] = t
     return out
