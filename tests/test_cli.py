@@ -81,3 +81,23 @@ def test_v2_timeout_reuses_document_id_and_returns_related(monkeypatch):
         assert [e["value"] for e in backend.query("q")] == ["new", "earlier"]
         backend.include_related = False
         assert [e["value"] for e in backend.query("q")] == ["new"]
+
+
+def test_compare_reads_utf8_traces(tmp_path, monkeypatch, capsys):
+    from protocol.pipeline import write_json
+
+    for name, score in [("a", 0), ("b", 1)]:
+        write_json(tmp_path / name / "questions" / "q.json", {
+            "qid": "q", "qtype": "fact", "question": "Où est le café?", "search": {},
+            "status": "judged", "judge": {"label": bool(score), "score": score},
+        })
+
+    # Exercise a non-UTF-8 default even on UTF-8 CI hosts.
+    read_text = type(tmp_path).read_text
+
+    def read_with_ascii_default(path, encoding=None, **kwargs):
+        return read_text(path, encoding=encoding or "ascii", **kwargs)
+
+    monkeypatch.setattr(type(tmp_path), "read_text", read_with_ascii_default)
+    assert cli.main(["compare", str(tmp_path / "a"), str(tmp_path / "b")]) == 0
+    assert "Q: Où est le café?" in capsys.readouterr().out
