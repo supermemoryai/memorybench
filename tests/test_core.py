@@ -36,6 +36,41 @@ def test_ledger_chain_detects_tampering(tmp_path):
     assert not verify_chain(path)["ok"]
 
 
+def test_ledger_corrupt_records_return_verdicts(tmp_path):
+    path = tmp_path / "ledger.jsonl"
+
+    path.write_text('{not json\n')
+    result = verify_chain(path)
+    assert not result["ok"]
+    assert "not valid JSON" in result["error"]
+
+    path.write_text('[1, 2, 3]\n')
+    result = verify_chain(path)
+    assert not result["ok"]
+    assert "not a record" in result["error"]
+
+    path.write_text('{"kind":"http"}\n')
+    result = verify_chain(path)
+    assert not result["ok"]
+    assert "sequence gap" in result["error"]
+
+
+def test_ledger_tail_truncation_is_not_misrepresented(tmp_path):
+    """A prefix of a ledger has genuinely valid links: verify_chain() cannot know
+    that records were removed from the tail. verify_run() detects this by
+    comparing the score/freeze anchors to the ledger head and record count.
+    """
+    path = tmp_path / "ledger.jsonl"
+    led = Ledger(path)
+    for i in range(5):
+        led.append({"kind": "x", "n": i})
+    led.close()
+
+    original = path.read_text().splitlines()
+    path.write_text("\n".join(original[:-2]) + "\n")
+    assert verify_chain(path)["ok"]
+
+
 def test_ledger_resumes_chain(tmp_path):
     path = tmp_path / "ledger.jsonl"
     led = Ledger(path)
