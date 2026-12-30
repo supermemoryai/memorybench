@@ -3,6 +3,11 @@
 Every HTTP attempt (to Supermemory or to a model provider) becomes one JSON line.
 Each line carries the hash of the line before it, so removing, reordering or
 editing a record after the fact breaks the chain and `verify_chain` reports it.
+That is true for everything except the tail: dropping the final records leaves
+every surviving link genuine, so a truncated chain still verifies. `verify_run`
+catches that separately by comparing the chain head and record count that the run
+recorded in `scores.json` and `freeze.json` against the ledger.
+A line that is not a JSON object is reported as a failed check, not raised.
 The ledger is the primary evidence for a run; per-question trace files are views
 built on top of it and always cite ledger sequence numbers.
 """
@@ -87,22 +92,41 @@ def read_ledger(path: Path) -> Iterator[dict]:
 
 
 def verify_chain(path: Path, *, on_record: Callable[[dict], None] | None = None) -> dict:
-    """Recompute the hash chain. Returns {ok, records, head, error?}."""
+    """Recompute the hash chain. Returns {ok, records, head, error?}.
+
+    A record that cannot be read, and a record that breaks the chain, are both
+    reported through `error` rather than raised: the caller is asking whether the
+    ledger is intact, so a corrupt file is an answer, not an exception.
+    """
     prev = GENESIS
     n = 0
-    for rec in read_ledger(path):
-        n += 1
-        claimed = rec.get("hash")
-        body = {k: v for k, v in rec.items() if k != "hash"}
-        if rec.get("seq") != n:
-            return {"ok": False, "records": n, "head": prev, "error": f"sequence gap at line {n} (seq={rec.get('seq')})"}
-        if rec.get("prev") != prev:
-            return {"ok": False, "records": n, "head": prev, "error": f"broken link at seq {n}"}
-        if _record_hash(prev, body) != claimed:
-            return {"ok": False, "records": n, "head": prev, "error": f"content hash mismatch at seq {n}"}
-        prev = claimed
-        if on_record:
-            on_record(rec)
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line_no, line in enumerate(f, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError as exc:
+                    return {"ok": False, "records": n, "head": prev,
+                            "error": f"line {line_no} is not valid JSON ({exc})"}
+                if not isinstance(rec, dict):
+                    return {"ok": False, "records": n, "head": prev,
+                            "error": f"line {line_no} holds a {type(rec).__name__}, not a record"}
+                n += 1
+                claimed = rec.get("hash")
+                body = {k: v for k, v in rec.items() if k != "hash"}
+                if rec.get("seq") != n:
+                    return {"ok": False, "records": n, "head": prev, "error": f"sequence gap at line {n} (seq={rec.get('seq')})"}
+                if rec.get("prev") != prev:
+                    return {"ok": False, "records": n, "head": prev, "error": f"broken link at seq {n}"}
+                if _record_hash(prev, body) != claimed:
+                    return {"ok": False, "records": n, "head": prev, "error": f"content hash mismatch at seq {n}"}
+                prev = claimed
+                if on_record:
+                    on_record(rec)
+    except OSError as exc:
+        return {"ok": False, "records": n, "head": prev, "error": f"cannot read the ledger: {exc}"}
     return {"ok": True, "records": n, "head": prev}
 
 
